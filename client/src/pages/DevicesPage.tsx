@@ -1,22 +1,219 @@
-import { useEffect, useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
-import { Device, DeviceStatus } from '@testfarm/shared';
+import { DeviceStatus } from '@testfarm/shared';
+import { useDevices } from '../hooks/useDevices';
 
-const statusColors: Record<DeviceStatus, string> = {
-  [DeviceStatus.ONLINE]: 'bg-green-100 text-green-800',
-  [DeviceStatus.OFFLINE]: 'bg-gray-100 text-gray-800',
-  [DeviceStatus.IN_USE]: 'bg-blue-100 text-blue-800',
-  [DeviceStatus.ERROR]: 'bg-red-100 text-red-800',
+// ---------------------------------------------------------------------------
+// Icons
+// ---------------------------------------------------------------------------
+
+function IconDevice({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5" y="2" width="14" height="20" rx="2" />
+      <line x1="12" y1="18" x2="12" y2="18.01" strokeWidth="2" />
+    </svg>
+  );
+}
+
+function IconPlay({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="5,3 19,12 5,21" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function IconBattery({ level, className = 'w-4 h-4' }: { level: number; className?: string }) {
+  const color = level > 50 ? 'text-emerald-500' : level > 20 ? 'text-amber-500' : 'text-red-500';
+  return (
+    <svg className={`${className} ${color}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="7" width="18" height="10" rx="2" />
+      <rect x="4" y="9" width={Math.max(1, (level / 100) * 14)} height="6" rx="1" fill="currentColor" stroke="none" />
+      <line x1="22" y1="11" x2="22" y2="13" strokeWidth="2" />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Status Config
+// ---------------------------------------------------------------------------
+
+const statusConfig: Record<DeviceStatus, {
+  bg: string;
+  text: string;
+  dot: string;
+  label: string;
+}> = {
+  [DeviceStatus.ONLINE]: {
+    bg: 'bg-emerald-50 dark:bg-emerald-900/30',
+    text: 'text-emerald-700 dark:text-emerald-400',
+    dot: 'bg-emerald-500',
+    label: 'Online',
+  },
+  [DeviceStatus.OFFLINE]: {
+    bg: 'bg-gray-100 dark:bg-gray-700/50',
+    text: 'text-gray-600 dark:text-gray-400',
+    dot: 'bg-gray-400 dark:bg-gray-500',
+    label: 'Offline',
+  },
+  [DeviceStatus.IN_USE]: {
+    bg: 'bg-sky-50 dark:bg-sky-900/30',
+    text: 'text-sky-700 dark:text-sky-400',
+    dot: 'bg-sky-500',
+    label: 'In Use',
+  },
+  [DeviceStatus.ERROR]: {
+    bg: 'bg-red-50 dark:bg-red-900/30',
+    text: 'text-red-700 dark:text-red-400',
+    dot: 'bg-red-500',
+    label: 'Error',
+  },
 };
 
-export default function DevicesPage() {
-  const [devices, setDevices] = useState<Device[]>([]);
-  const navigate = useNavigate();
+const filterOptions: { value: 'all' | DeviceStatus; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: DeviceStatus.ONLINE, label: 'Online' },
+  { value: DeviceStatus.IN_USE, label: 'In Use' },
+  { value: DeviceStatus.OFFLINE, label: 'Offline' },
+  { value: DeviceStatus.ERROR, label: 'Error' },
+];
 
-  useEffect(() => {
-    api.get<{ data: Device[] }>('/devices').then((res) => setDevices(res.data));
-  }, []);
+// ---------------------------------------------------------------------------
+// Skeleton
+// ---------------------------------------------------------------------------
+
+function DeviceCardSkeleton() {
+  return (
+    <div className="rounded-xl border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800/80 p-5">
+      <div className="flex justify-between items-start mb-4">
+        <div className="space-y-2 flex-1">
+          <div className="h-5 w-32 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+          <div className="h-3 w-48 rounded bg-gray-100 dark:bg-gray-700/50 animate-pulse" />
+        </div>
+        <div className="h-6 w-16 rounded-full bg-gray-200 dark:bg-gray-700 animate-pulse" />
+      </div>
+      <div className="space-y-2 mb-4">
+        <div className="h-3 w-24 rounded bg-gray-100 dark:bg-gray-700/50 animate-pulse" />
+        <div className="h-3 w-20 rounded bg-gray-100 dark:bg-gray-700/50 animate-pulse" />
+      </div>
+      <div className="h-9 w-full rounded-lg bg-gray-200 dark:bg-gray-700 animate-pulse" />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Device Card
+// ---------------------------------------------------------------------------
+
+function DeviceCard({ device, onConnect }: {
+  device: { id: string; model?: string; serial: string; manufacturer?: string; osVersion?: string; status: DeviceStatus; screenResolution?: string; batteryLevel?: number };
+  onConnect: (id: string) => void;
+}) {
+  const cfg = statusConfig[device.status];
+  const isConnectable = device.status === DeviceStatus.ONLINE;
+  const isInUse = device.status === DeviceStatus.IN_USE;
+
+  return (
+    <div className="group relative rounded-xl border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800/80 p-5 transition-all hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600">
+      {/* Status dot - top right */}
+      <div className="absolute top-4 right-4">
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${cfg.bg} ${cfg.text}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${cfg.dot}`} />
+          {cfg.label}
+        </span>
+      </div>
+
+      {/* Device info */}
+      <div className="flex items-start gap-3 mb-4 pr-20">
+        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
+          device.status === DeviceStatus.ERROR
+            ? 'bg-red-50 text-red-500 dark:bg-red-900/30 dark:text-red-400'
+            : 'bg-gray-100 text-gray-500 dark:bg-gray-700/50 dark:text-gray-400'
+        }`}>
+          <IconDevice className="w-5 h-5" />
+        </div>
+        <div className="min-w-0">
+          <h3 className="font-semibold text-gray-900 dark:text-white truncate">
+            {device.model || device.serial}
+          </h3>
+          <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+            {device.manufacturer}{device.manufacturer && ' · '}{device.serial}
+          </p>
+        </div>
+      </div>
+
+      {/* Device specs */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400 mb-4">
+        {device.osVersion && (
+          <span className="inline-flex items-center gap-1">
+            <span className="text-[10px] font-bold text-gray-400 dark:text-gray-500">OS</span>
+            Android {device.osVersion}
+          </span>
+        )}
+        {device.screenResolution && (
+          <span>{device.screenResolution}</span>
+        )}
+        {device.batteryLevel != null && (
+          <span className="inline-flex items-center gap-1">
+            <IconBattery level={device.batteryLevel} className="w-4 h-4" />
+            {device.batteryLevel}%
+          </span>
+        )}
+      </div>
+
+      {/* Connect button */}
+      <button
+        onClick={() => onConnect(device.id)}
+        disabled={!isConnectable}
+        className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${
+          isConnectable
+            ? 'bg-primary-600 text-white hover:bg-primary-700 active:bg-primary-800 shadow-sm hover:shadow'
+            : isInUse
+            ? 'bg-sky-50 text-sky-600 dark:bg-sky-900/30 dark:text-sky-400 cursor-not-allowed'
+            : 'bg-gray-100 text-gray-400 dark:bg-gray-700/50 dark:text-gray-500 cursor-not-allowed'
+        }`}
+      >
+        {isInUse ? (
+          <>
+            <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+            In Use
+          </>
+        ) : isConnectable ? (
+          <>
+            <IconPlay className="w-3.5 h-3.5" />
+            Connect
+          </>
+        ) : (
+          'Unavailable'
+        )}
+      </button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Page
+// ---------------------------------------------------------------------------
+
+export default function DevicesPage() {
+  const { devices, loading } = useDevices();
+  const navigate = useNavigate();
+  const [filter, setFilter] = useState<'all' | DeviceStatus>('all');
+
+  const filteredDevices = useMemo(() => {
+    if (filter === 'all') return devices;
+    return devices.filter((d) => d.status === filter);
+  }, [devices, filter]);
+
+  const counts = useMemo(() => ({
+    all: devices.length,
+    [DeviceStatus.ONLINE]: devices.filter((d) => d.status === DeviceStatus.ONLINE).length,
+    [DeviceStatus.IN_USE]: devices.filter((d) => d.status === DeviceStatus.IN_USE).length,
+    [DeviceStatus.OFFLINE]: devices.filter((d) => d.status === DeviceStatus.OFFLINE).length,
+    [DeviceStatus.ERROR]: devices.filter((d) => d.status === DeviceStatus.ERROR).length,
+  }), [devices]);
 
   const handleConnect = async (deviceId: string) => {
     try {
@@ -28,49 +225,67 @@ export default function DevicesPage() {
   };
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">Devices</h1>
+    <div className="space-y-6">
+      {/* Header */}
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
+          Devices
+        </h1>
+        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+          All connected mobile devices across test computers
+        </p>
+      </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        {devices.map((device) => (
-          <div
-            key={device.id}
-            className="bg-white dark:bg-gray-800 rounded-lg shadow p-5"
-          >
-            <div className="flex justify-between items-start mb-3">
-              <div>
-                <h3 className="font-semibold text-gray-900 dark:text-white">
-                  {device.model || device.serial}
-                </h3>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  {device.manufacturer} - {device.serial}
-                </p>
-              </div>
-              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${statusColors[device.status]}`}>
-                {device.status}
-              </span>
-            </div>
-
-            <div className="text-sm text-gray-500 dark:text-gray-400 space-y-1 mb-4">
-              {device.osVersion && <p>Android {device.osVersion}</p>}
-              {device.screenResolution && <p>{device.screenResolution}</p>}
-              {device.batteryLevel != null && <p>Battery: {device.batteryLevel}%</p>}
-            </div>
-
+      {/* Filter tabs */}
+      <div className="flex flex-wrap gap-2">
+        {filterOptions.map((opt) => {
+          const count = counts[opt.value];
+          const isActive = filter === opt.value;
+          return (
             <button
-              onClick={() => handleConnect(device.id)}
-              disabled={device.status !== DeviceStatus.ONLINE}
-              className="w-full px-4 py-2 bg-primary-600 text-white rounded-md text-sm font-medium hover:bg-primary-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition"
+              key={opt.value}
+              onClick={() => setFilter(opt.value)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                isActive
+                  ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300'
+                  : 'bg-white text-gray-600 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700/50 border border-gray-200 dark:border-gray-700'
+              }`}
             >
-              {device.status === DeviceStatus.IN_USE ? 'In Use' : 'Connect'}
+              {opt.label}
+              <span className={`text-xs px-1.5 py-0.5 rounded-full ${
+                isActive
+                  ? 'bg-primary-100 text-primary-700 dark:bg-primary-800 dark:text-primary-300'
+                  : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'
+              }`}>
+                {count}
+              </span>
             </button>
-          </div>
-        ))}
+          );
+        })}
+      </div>
 
-        {devices.length === 0 && (
-          <p className="text-gray-500 dark:text-gray-400 col-span-full text-center py-12">
-            No devices found. Connect phones to a registered computer.
-          </p>
+      {/* Device grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        {loading ? (
+          Array.from({ length: 8 }).map((_, i) => <DeviceCardSkeleton key={i} />)
+        ) : filteredDevices.length > 0 ? (
+          filteredDevices.map((device) => (
+            <DeviceCard key={device.id} device={device} onConnect={handleConnect} />
+          ))
+        ) : (
+          <div className="col-span-full flex flex-col items-center justify-center py-16 text-gray-400 dark:text-gray-500">
+            <IconDevice className="w-12 h-12 mb-3 opacity-40" />
+            <p className="text-sm font-medium">
+              {filter === 'all'
+                ? 'No devices found'
+                : `No ${filterOptions.find((o) => o.value === filter)?.label.toLowerCase()} devices`}
+            </p>
+            <p className="text-xs mt-1">
+              {filter === 'all'
+                ? 'Connect phones to a registered computer to get started.'
+                : 'Try a different filter.'}
+            </p>
+          </div>
         )}
       </div>
     </div>

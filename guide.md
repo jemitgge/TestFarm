@@ -1,312 +1,315 @@
-# TestFarm 검증 스킬 사용 가이드
+# TestFarm - 원격 디바이스 테스트팜
 
-## 개요
+USB로 연결된 모바일 디바이스를 웹 브라우저에서 원격으로 조작할 수 있는 테스트팜 시스템입니다.
 
-TestFarm 프로젝트에는 코드 품질을 자동 검증하는 4개의 스킬이 등록되어 있습니다.
+## 시스템 구조
 
-| 스킬 | 용도 | 실행 명령 |
-|------|------|----------|
-| `verify-server-architecture` | 서버 Clean Architecture 규칙 검증 | `/verify-server-architecture` |
-| `verify-client-patterns` | 클라이언트 React 패턴 검증 | `/verify-client-patterns` |
-| `verify-implementation` | 위 스킬 전체를 한번에 실행 | `/verify-implementation` |
-| `manage-skills` | 스킬 자체를 관리 (추가/수정/삭제) | `/manage-skills` |
+```
+┌──────────────────────────────────────────────────┐
+│              TestFarm Server (중앙)                │
+│   NestJS + PostgreSQL + React(Vite)               │
+│   - 대시보드 UI (디바이스/컴퓨터 현황)               │
+│   - OAuth 인증 (Google / Microsoft)               │
+│   - WebSocket 기반 에이전트 통신                    │
+│   - ws-scrcpy 스트림 프록시                         │
+└──────────┬─────────────────────┬──────────────────┘
+           │ WebSocket            │ WebSocket
+    ┌──────▼──────┐        ┌──────▼──────┐
+    │  Agent PC-1  │        │  Agent PC-2  │
+    │  (ws-scrcpy) │        │  (ws-scrcpy) │
+    │  📱📱📱      │        │  📱📱        │
+    └─────────────┘        └─────────────┘
+```
+
+## 기술 스택
+
+| 구분 | 기술 |
+|------|------|
+| 서버 백엔드 | TypeScript + NestJS (Clean Architecture) |
+| 데이터베이스 | PostgreSQL 16 + TypeORM |
+| 프론트엔드 | React 18 + Vite + TypeScript + Tailwind CSS |
+| 에이전트 | TypeScript + Node.js + ADB + ws-scrcpy |
+| 인증 | Passport.js (Google/MS OAuth) + JWT |
+| 실시간 통신 | Socket.IO (WebSocket) |
+| 패키지 관리 | npm workspaces (모노레포) |
 
 ---
 
-## 1. 통합 검증 실행 (`/verify-implementation`)
+## 빠른 시작 (개발 환경)
 
-**가장 자주 사용하는 명령입니다.** 등록된 모든 verify 스킬을 순차 실행합니다.
+### 사전 요구사항
 
-### 언제 실행?
+- Node.js 18+
+- Docker & Docker Compose
+- (에이전트용) ADB (Android Debug Bridge)
 
-- 새 기능을 구현한 후
-- 커밋하기 전
-- PR을 올리기 전
-- "혹시 뭔가 빠뜨린 거 없나?" 싶을 때
+### 1. 저장소 클론 & 의존성 설치
 
-### 실행 방법
-
-Claude Code 채팅창에 입력:
-
-```
-/verify-implementation
+```bash
+git clone <repository-url>
+cd TestFarm
+npm install
 ```
 
-### 실행 흐름
+### 2. PostgreSQL 실행
 
-```
-/verify-implementation 입력
-    │
-    ▼
-1. 등록된 스킬 목록 확인
-   - verify-server-architecture
-   - verify-client-patterns
-    │
-    ▼
-2. verify-server-architecture 실행 (8개 검사)
-   ├─ 계층 정합성 (엔티티 ↔ 레포 ↔ ORM ↔ 구현체)
-   ├─ Symbol 토큰
-   ├─ 유스케이스 패턴 (@Injectable, execute)
-   ├─ 컨트롤러 가드 (UseGuards)
-   ├─ 모듈 와이어링 (controllers, providers)
-   ├─ AppModule 임포트
-   ├─ 응답 형식 ({ data: ... })
-   └─ @testfarm/shared import
-    │
-    ▼
-3. verify-client-patterns 실행 (7개 검사)
-   ├─ 라우트 등록 (App.tsx)
-   ├─ React import 금지
-   ├─ 공유 타입 사용
-   ├─ Default export
-   ├─ API 서비스 사용
-   ├─ 다크모드 지원
-   └─ 네비게이션 정합성
-    │
-    ▼
-4. 통합 보고서 출력
-   ├─ 모두 PASS → "코드 리뷰 준비 완료"
-   └─ 이슈 발견 → 수정 옵션 제시
-       ├─ "전체 수정" (자동 적용)
-       ├─ "개별 수정" (하나씩 확인)
-       └─ "건너뛰기"
-    │
-    ▼
-5. (수정 적용 시) 재검증 실행
+```bash
+docker compose up -d
 ```
 
-### 출력 예시
+PostgreSQL이 `localhost:5432`에서 실행됩니다.
+- DB: `testfarm`
+- User: `testfarm`
+- Password: `testfarm_dev`
 
-```markdown
-## 구현 검증 보고서
+### 3. 환경 변수 설정
 
-### 요약
-
-| 검증 스킬                    | 상태     | 이슈 수 |
-|------------------------------|----------|---------|
-| verify-server-architecture   | PASS     | 0       |
-| verify-client-patterns       | 1개 이슈 | 1       |
-
-### 발견된 이슈
-
-| # | 스킬                   | 파일                        | 문제                         | 수정 방법                          |
-|---|------------------------|-----------------------------|------------------------------|------------------------------------|
-| 1 | verify-client-patterns | client/src/pages/NewPage.tsx | App.tsx에 라우트 미등록        | App.tsx에 import + Route 추가      |
+```bash
+cp server/.env.example server/.env  # 또는 기존 .env 확인
 ```
 
----
+주요 환경 변수 (`server/.env`):
 
-## 2. 서버 아키텍처 검증 (`/verify-server-architecture`)
+| 변수 | 기본값 | 설명 |
+|------|--------|------|
+| `PORT` | `3000` | 서버 포트 |
+| `DB_HOST` | `localhost` | PostgreSQL 호스트 |
+| `DB_PORT` | `5432` | PostgreSQL 포트 |
+| `DB_USERNAME` | `testfarm` | DB 사용자명 |
+| `DB_PASSWORD` | `testfarm_dev` | DB 비밀번호 |
+| `DB_DATABASE` | `testfarm` | DB 이름 |
+| `DB_SYNC` | `true` | TypeORM 자동 동기화 (개발용) |
+| `JWT_SECRET` | - | JWT 서명 키 |
+| `JWT_EXPIRES_IN` | `7d` | JWT 만료 기간 |
+| `GOOGLE_CLIENT_ID` | - | Google OAuth 클라이언트 ID |
+| `GOOGLE_CLIENT_SECRET` | - | Google OAuth 시크릿 |
+| `MS_CLIENT_ID` | - | Microsoft OAuth 클라이언트 ID |
+| `MS_CLIENT_SECRET` | - | Microsoft OAuth 시크릿 |
+| `REGISTRATION_TOKEN` | - | 에이전트 등록 토큰 |
+| `CLIENT_URL` | `http://localhost:5173` | 프론트엔드 URL |
 
-서버 코드만 검증하고 싶을 때 개별 실행합니다.
+### 4. 개발 서버 실행
 
-### 언제 실행?
+```bash
+# 터미널 1 - 공유 패키지 빌드
+npm run build:shared
 
-- 새 도메인 엔티티를 추가한 후
-- 유스케이스나 컨트롤러를 수정한 후
-- NestJS 모듈 구조를 변경한 후
+# 터미널 2 - 서버 (http://localhost:3000)
+npm run dev:server
 
-### 실행 방법
-
-```
-/verify-server-architecture
-```
-
-### 검증 항목 상세
-
-| # | 검사 | 확인 내용 | 예시 |
-|---|------|----------|------|
-| 1 | 계층 정합성 | 엔티티마다 4개 파일 존재 | `computer.entity.ts` → `computer.repository.ts` → `computer.orm-entity.ts` → `typeorm-computer.repository.ts` |
-| 2 | Symbol 토큰 | 레포지토리 인터페이스에 `Symbol()` export | `export const COMPUTER_REPOSITORY = Symbol(...)` |
-| 3 | 유스케이스 패턴 | `@Injectable()` + `async execute()` | 모든 `.usecase.ts` 파일 |
-| 4 | 컨트롤러 가드 | 보호 컨트롤러에 `@UseGuards` | `version.controller.ts`, `agent-register.controller.ts` 면제 |
-| 5 | 모듈 와이어링 | 컨트롤러/유스케이스가 모듈에 등록 | `providers: [ListComputersUseCase]` |
-| 6 | AppModule | 피쳐 모듈이 루트에 import | `imports: [ComputerModule, ...]` |
-| 7 | 응답 형식 | GET 엔드포인트가 `{ data }` 반환 | `return { data: computers }` |
-| 8 | shared import | enum이 `@testfarm/shared`에서 import | 로컬 enum 정의 금지 |
-
-### 새 엔티티 추가 시 체크리스트
-
-새로운 도메인 개념(예: `Report`)을 추가한다면:
-
-```
-server/src/
-├── domain/
-│   ├── entities/report.entity.ts          ← 1. 도메인 엔티티
-│   └── repositories/report.repository.ts  ← 2. 인터페이스 + Symbol
-├── infrastructure/database/
-│   ├── typeorm-entities/report.orm-entity.ts       ← 3. ORM 엔티티
-│   └── repositories/typeorm-report.repository.ts   ← 4. 구현체
-├── application/usecases/report/
-│   └── list-reports.usecase.ts            ← 5. 유스케이스
-├── presentation/controllers/
-│   └── report.controller.ts               ← 6. 컨트롤러
-└── modules/report/
-    └── report.module.ts                   ← 7. 모듈 (위 모두 등록)
+# 터미널 3 - 클라이언트 (http://localhost:5173)
+npm run dev:client
 ```
 
-이 중 하나라도 빠지면 `/verify-server-architecture`가 잡아냅니다.
+브라우저에서 `http://localhost:5173`으로 접속합니다.
 
----
+### 5. 에이전트 실행 (선택)
 
-## 3. 클라이언트 패턴 검증 (`/verify-client-patterns`)
+디바이스 연결 테스트가 필요한 경우:
 
-클라이언트 코드만 검증하고 싶을 때 개별 실행합니다.
+```bash
+# 에이전트 설정 파일 생성
+cat > agent/config.json << EOF
+{
+  "serverUrl": "http://localhost:3000",
+  "agentKey": "<서버에서 발급받은 에이전트 키>"
+}
+EOF
 
-### 언제 실행?
-
-- 새 페이지를 추가한 후
-- 컴포넌트 import를 변경한 후
-- 라우트 구조를 수정한 후
-
-### 실행 방법
-
-```
-/verify-client-patterns
-```
-
-### 검증 항목 상세
-
-| # | 검사 | PASS 조건 | FAIL 예시 |
-|---|------|----------|----------|
-| 1 | 라우트 등록 | `pages/` 파일이 모두 `App.tsx`에 등록 | `NewPage.tsx` 생성했지만 Route 미추가 |
-| 2 | React import | `main.tsx` 외 `import React` 없음 | `import React from 'react'` (불필요) |
-| 3 | 공유 타입 | enum/타입이 `@testfarm/shared`에서 import | 페이지에 `enum DeviceStatus { ... }` 로컬 정의 |
-| 4 | Default export | 모든 페이지가 `export default function` | `export function Page()` (default 누락) |
-| 5 | API 서비스 | `fetch()` 직접 호출 없음 | `fetch('/api/...')` 대신 `api.get(...)` 사용 |
-| 6 | 다크모드 | `bg-` 클래스에 `dark:` 변형 존재 | `bg-white` 만 있고 `dark:bg-gray-800` 없음 |
-| 7 | 네비게이션 | 최상위 라우트가 Layout nav에 반영 | `/reports` 라우트는 있지만 사이드바에 없음 |
-
-### 새 페이지 추가 시 체크리스트
-
-새 페이지(예: `ReportsPage`)를 추가한다면:
-
-```
-1. client/src/pages/ReportsPage.tsx 생성
-   - export default function ReportsPage() { ... }
-   - import { ... } from '@testfarm/shared'
-   - import { api } from '../services/api'
-   - dark: 프리픽스로 다크모드 지원
-   - import React 하지 않기
-
-2. client/src/App.tsx 수정
-   - import ReportsPage from './pages/ReportsPage'
-   - <Route path="/reports" element={<ReportsPage />} />
-
-3. client/src/components/layout/Layout.tsx 수정
-   - navItems에 { path: '/reports', label: 'Reports', icon: ... } 추가
-```
-
-이 중 하나라도 빠지면 `/verify-client-patterns`가 잡아냅니다.
-
----
-
-## 4. 스킬 관리 (`/manage-skills`)
-
-검증 스킬 자체를 관리합니다. 코드베이스 구조가 바뀌었을 때 스킬도 함께 업데이트합니다.
-
-### 언제 실행?
-
-- 새로운 아키텍처 패턴을 도입한 후
-- 프로젝트 구조를 크게 변경한 후
-- 기존 검증에서 놓치는 패턴이 있다고 느낄 때
-
-### 실행 방법
-
-```
-/manage-skills
-```
-
-### 실행 흐름
-
-```
-/manage-skills 입력
-    │
-    ▼
-1. 세션 변경 파일 분석
-    │
-    ▼
-2. 기존 스킬과 매핑
-   - 어떤 스킬이 커버하는지
-   - 커버 안 되는 파일은 무엇인지
-    │
-    ▼
-3. 갭 분석
-   - 누락된 검사 항목
-   - 오래된 파일 참조
-   - 새 패턴 미커버
-    │
-    ▼
-4. 제안
-   - 기존 스킬 UPDATE
-   - 새 스킬 CREATE
-   - 면제 (스킬 불필요)
-    │
-    ▼
-5. 사용자 승인 후 적용
-    │
-    ▼
-6. 연관 파일 자동 업데이트
-   - manage-skills/SKILL.md
-   - verify-implementation/SKILL.md
-   - CLAUDE.md
+# 에이전트 실행
+npm run dev:agent
 ```
 
 ---
 
-## 추천 워크플로우
+## 에이전트 설치 (테스트 PC)
 
-### 일반적인 개발 흐름
+테스트할 디바이스가 USB로 연결된 PC에 에이전트를 설치합니다.
 
-```
-1. 기능 구현
-    │
-    ▼
-2. /verify-implementation 실행
-    │
-    ├─ 모두 PASS → 커밋
-    │
-    └─ 이슈 발견 → 수정 → 재검증 → 커밋
-```
+### 원클릭 설치 스크립트
 
-### 대규모 구조 변경 시
+```bash
+# Ubuntu/Mac
+curl -sSL http://<nas-url>/testfarm/installers/install-ubuntu.sh | bash
 
-```
-1. 구조 변경 (새 엔티티, 모듈 등)
-    │
-    ▼
-2. /verify-implementation 실행
-    │
-    ▼
-3. /manage-skills 실행 (스킬이 새 구조를 커버하는지 확인)
-    │
-    ▼
-4. 커밋
+# Windows (PowerShell 관리자)
+irm http://<nas-url>/testfarm/installers/install-windows.ps1 | iex
 ```
 
-### 간단한 수정 시
+스크립트가 자동으로 수행하는 작업:
+1. NAS에서 설정 파일 다운로드
+2. Node.js 설치 확인
+3. ADB 설치 (NAS 우선, 실패 시 공식 다운로드)
+4. 에이전트 패키지 설치
+5. 서버에 자동 등록 (agentKey 발급)
+6. 시스템 서비스 등록 (자동 시작)
 
-```
-- 서버만 수정 → /verify-server-architecture
-- 클라이언트만 수정 → /verify-client-patterns
-- 양쪽 모두 수정 → /verify-implementation
+### 수동 설치
+
+```bash
+# 1. ADB 설치
+sudo apt install adb  # Ubuntu
+# brew install android-platform-tools  # Mac
+
+# 2. 에이전트 설정
+cd agent
+cp config.example.json config.json
+# config.json에 serverUrl과 agentKey 입력
+
+# 3. 실행
+npm install
+npm start
 ```
 
 ---
 
-## 파일 구조
+## 사용 방법
+
+### 1. 로그인
+
+Google 또는 Microsoft 계정으로 OAuth 로그인합니다.
+
+### 2. 대시보드
+
+- 전체 컴퓨터 수, 연결 상태, 디바이스 수, 온라인/사용중 디바이스 현황
+- 문제가 있으면 경고 배너 표시 (디스커넥트된 컴퓨터, 에러 디바이스)
+
+### 3. 컴퓨터 관리
+
+- 에이전트가 설치된 컴퓨터 목록 확인
+- 연결 상태 실시간 모니터링
+- Agent Key 확인/복사 (관리자)
+- 컴퓨터 삭제 (관리자)
+
+### 4. 디바이스 목록
+
+- USB로 연결된 모든 디바이스 조회
+- 모델명, 시리얼, Android 버전, 해상도, 배터리 정보
+- 상태별 필터: Online / Offline / In Use / Error
+
+### 5. 원격 조작
+
+1. 디바이스 목록에서 "Connect" 클릭
+2. ws-scrcpy 기반 실시간 화면 스트리밍
+3. 터치 입력 (클릭/드래그)
+4. 하드웨어 버튼 (Back, Home, Recent, Volume, Power)
+5. 키보드 입력 지원
+
+### 6. 세션 이력
+
+- 모든 원격 세션 기록 (사용자, 디바이스, 시작/종료 시간)
+
+### 7. 관리자 페이지
+
+- 사용자 목록 및 역할 관리 (Admin / Tester / Viewer)
+
+---
+
+## 프로젝트 구조
 
 ```
-TestFarm/.claude/skills/
-├── verify-server-architecture/
-│   └── SKILL.md          # 서버 아키텍처 검증 규칙 (8개 검사)
-├── verify-client-patterns/
-│   └── SKILL.md          # 클라이언트 패턴 검증 규칙 (7개 검사)
-├── verify-implementation/
-│   └── SKILL.md          # 통합 검증 실행기 (위 2개를 순차 실행)
-└── manage-skills/
-    └── SKILL.md          # 스킬 관리자 (스킬 생성/수정/삭제)
+TestFarm/
+├── server/                         # NestJS 백엔드
+│   └── src/
+│       ├── domain/                 # 도메인 엔티티 + 레포지토리 인터페이스
+│       ├── application/            # 유스케이스 (비즈니스 로직)
+│       ├── infrastructure/         # DB, Auth, WebSocket 구현체
+│       ├── presentation/           # 컨트롤러, 가드, 필터
+│       └── modules/                # NestJS 모듈 (DI 바인딩)
+├── client/                         # React + Vite 프론트엔드
+│   └── src/
+│       ├── components/             # UI 컴포넌트 (layout, auth, remote)
+│       ├── pages/                  # 페이지 (Dashboard, Devices, Remote...)
+│       ├── hooks/                  # 커스텀 훅 (useWebSocket, useDevices)
+│       ├── services/               # API 클라이언트
+│       └── store/                  # 상태 관리 (Zustand)
+├── agent/                          # 에이전트 (PC에 설치)
+│   └── src/
+│       ├── services/               # ADB, scrcpy, 서버 연결
+│       └── ws-scrcpy/              # 화면 캡처 + 입력 컨트롤러
+├── shared/                         # 공유 타입/enum
+│   └── src/
+│       ├── types.ts                # 도메인 타입, WebSocket 프로토콜, DTO
+│       └── enums.ts                # DeviceStatus, ComputerStatus, UserRole...
+├── installers/                     # 원클릭 설치 스크립트
+├── docker-compose.yml              # PostgreSQL 개발환경
+└── package.json                    # npm workspaces 루트
 ```
 
-각 SKILL.md 파일에 검사 규칙, 탐지 명령어, PASS/FAIL 기준, 예외사항이 모두 정의되어 있습니다.
-스킬을 수정하고 싶다면 해당 SKILL.md 파일을 직접 편집하면 됩니다.
+---
+
+## API 엔드포인트
+
+| Method | Path | 설명 | 인증 |
+|--------|------|------|------|
+| `GET` | `/api/computers` | 컴퓨터 목록 | JWT |
+| `GET` | `/api/computers/:id` | 컴퓨터 상세 + 디바이스 | JWT |
+| `POST` | `/api/computers` | 컴퓨터 등록 | JWT (Admin) |
+| `DELETE` | `/api/computers/:id` | 컴퓨터 삭제 | JWT (Admin) |
+| `GET` | `/api/devices` | 전체 디바이스 목록 | JWT |
+| `POST` | `/api/devices/:id/connect` | 원격 연결 시작 | JWT |
+| `POST` | `/api/devices/sessions/:id/disconnect` | 원격 연결 종료 | JWT |
+| `GET` | `/api/sessions` | 세션 이력 | JWT |
+| `GET` | `/api/users` | 사용자 목록 | JWT (Admin) |
+| `PATCH` | `/api/users/:id/role` | 사용자 역할 변경 | JWT (Admin) |
+| `POST` | `/api/agents/register` | 에이전트 등록 | Registration Token |
+| `GET` | `/api/version` | 앱 버전 | - |
+| `GET` | `/auth/google` | Google OAuth 시작 | - |
+| `GET` | `/auth/microsoft` | Microsoft OAuth 시작 | - |
+
+---
+
+## WebSocket 네임스페이스
+
+### `/ws/agent` — 에이전트 ↔ 서버
+
+에이전트(PC)와 중앙 서버 간 통신.
+
+| Direction | Event | Payload | 설명 |
+|-----------|-------|---------|------|
+| Agent → Server | `AGENT_HELLO` | `{ agentKey, hostname, os }` | 에이전트 인증 |
+| Server → Agent | `AUTH_OK` | `{ computerId }` | 인증 성공 |
+| Agent → Server | `DEVICES_SYNC` | `{ devices: DeviceInfo[] }` | 디바이스 목록 동기화 |
+| Agent → Server | `SCRCPY_READY` | `{ serial }` | scrcpy 스트림 준비됨 |
+| Agent → Server | `SCRCPY_FRAME` | `{ serial, frame }` | 화면 프레임 전송 |
+| Server → Agent | `START_SCRCPY` | `{ serial, requestId }` | scrcpy 시작 요청 |
+| Server → Agent | `STOP_SCRCPY` | `{ serial }` | scrcpy 중지 요청 |
+| Server → Agent | `SCRCPY_INPUT` | `{ serial, input }` | 사용자 입력 전달 |
+
+### `/ws/scrcpy` — 클라이언트 ↔ 서버
+
+웹 브라우저와 서버 간 원격 조작 통신.
+
+| Direction | Event | Payload | 설명 |
+|-----------|-------|---------|------|
+| Client → Server | `scrcpy:start` | `{ sessionId, deviceId }` | 원격 세션 시작 |
+| Server → Client | `scrcpy:ready` | `{ serial }` | 스트림 준비됨 |
+| Server → Client | `scrcpy:frame` | `ArrayBuffer (PNG)` | 화면 프레임 |
+| Client → Server | `scrcpy:input` | `{ type, x?, y?, ... }` | 터치/키 입력 |
+| Server → Client | `scrcpy:error` | `{ message }` | 에러 |
+| Server → Client | `scrcpy:stopped` | - | 스트림 종료 |
+
+---
+
+## 빌드
+
+```bash
+# 전체 빌드
+npm run build
+
+# 개별 빌드
+npm run build:shared    # 공유 패키지
+npm run build:server    # NestJS 서버
+npm run build:client    # React 클라이언트
+npm run build:agent     # 에이전트
+```
+
+## 역할 권한 (RBAC)
+
+| 기능 | Admin | Tester | Viewer |
+|------|-------|--------|--------|
+| 대시보드 조회 | O | O | O |
+| 디바이스 목록 | O | O | O |
+| 원격 조작 | O | O | X |
+| 컴퓨터 관리 | O | X | X |
+| 사용자 관리 | O | X | X |
