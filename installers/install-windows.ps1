@@ -70,20 +70,25 @@ if ($adbCheck) {
     Log "Installing ADB..."
     $adbDir = "C:\TestFarm\platform-tools"
 
+    $adbZip = "$env:TEMP\platform-tools.zip"
+
     if ($ADB_SOURCE -eq "nas") {
         try {
-            $adbZip = "$env:TEMP\platform-tools.zip"
             Invoke-WebRequest -Uri "$NAS_BASE_URL/tools/adb/platform-tools-windows.zip" -OutFile $adbZip -ErrorAction Stop
             Expand-Archive -Path $adbZip -DestinationPath "C:\TestFarm" -Force
             Remove-Item $adbZip -ErrorAction SilentlyContinue
             Log "ADB installed from NAS"
         } catch {
             Warn "NAS download failed, downloading from Google..."
-            $adbZip = "$env:TEMP\platform-tools.zip"
             Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile $adbZip
             Expand-Archive -Path $adbZip -DestinationPath "C:\TestFarm" -Force
             Remove-Item $adbZip -ErrorAction SilentlyContinue
         }
+    } else {
+        Log "Downloading ADB from Google..."
+        Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile $adbZip
+        Expand-Archive -Path $adbZip -DestinationPath "C:\TestFarm" -Force
+        Remove-Item $adbZip -ErrorAction SilentlyContinue
     }
 
     # Add to PATH
@@ -171,6 +176,10 @@ Log "Config saved to $CONFIG_DIR\agent-config.json"
 
 # === Step 8: Create Windows Service (via Task Scheduler) ===
 Log "Setting up scheduled task..."
+
+# Set environment variable for the agent
+[System.Environment]::SetEnvironmentVariable("TESTFARM_CONFIG_DIR", $CONFIG_DIR, "Machine")
+$env:TESTFARM_CONFIG_DIR = $CONFIG_DIR
 
 $taskAction = New-ScheduledTaskAction `
     -Execute "node.exe" `

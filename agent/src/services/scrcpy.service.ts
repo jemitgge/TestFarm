@@ -1,84 +1,65 @@
-import { ChildProcess, spawn } from 'child_process';
-import * as path from 'path';
+import { ScreenCapture } from '../ws-scrcpy/screen-capture';
+import { InputController, InputEvent } from '../ws-scrcpy/input-controller';
 
 interface ScrcpyInstance {
   serial: string;
-  process: ChildProcess;
-  wsPort: number;
+  capture: ScreenCapture;
+  input: InputController;
 }
 
 export class ScrcpyService {
   private readonly instances = new Map<string, ScrcpyInstance>();
-  private nextPort: number;
+  private onFrame: ((serial: string, frame: Buffer) => void) | null = null;
 
-  constructor(private readonly basePort: number = 8886) {
-    this.nextPort = basePort;
+  constructor(private readonly adbPath: string = 'adb') {}
+
+  /** Register a callback for outgoing video frames */
+  setFrameHandler(handler: (serial: string, frame: Buffer) => void): void {
+    this.onFrame = handler;
   }
 
-  async startScrcpy(serial: string): Promise<number> {
-    // If already running for this device, return existing port
-    const existing = this.instances.get(serial);
-    if (existing) {
-      return existing.wsPort;
-    }
+  async startScrcpy(serial: string): Promise<void> {
+    if (this.instances.has(serial)) return;
 
-    const wsPort = this.nextPort++;
+    console.log(`Starting screen capture for device ${serial}`);
 
-    // ws-scrcpy server will be started here
-    // For now, we use scrcpy's built-in server mode
-    // The actual ws-scrcpy integration will be the forked module
-    console.log(`Starting ws-scrcpy for device ${serial} on port ${wsPort}`);
+    const capture = new ScreenCapture({
+      serial,
+      adbPath: this.adbPath,
+      fps: 10,
+    });
 
-    try {
-      // Start scrcpy with WebSocket server mode
-      // This assumes ws-scrcpy is built and available
-      const wsScrcpyPath = path.resolve(__dirname, '../ws-scrcpy');
+    const input = new InputController(serial, this.adbPath);
 
-      const proc = spawn('node', [
-        path.join(wsScrcpyPath, 'dist/index.js'),
-        '--port', wsPort.toString(),
-        '--serial', serial,
-      ], {
-        cwd: wsScrcpyPath,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          WS_SCRCPY_PORT: wsPort.toString(),
-          DEVICE_SERIAL: serial,
-        },
-      });
+    capture.on('frame', (frame: Buffer) => {
+      this.onFrame?.(serial, frame);
+    });
 
-      proc.stdout?.on('data', (data: Buffer) => {
-        console.log(`[scrcpy:${serial}] ${data.toString().trim()}`);
-      });
+    capture.on('error', (err: Error) => {
+      console.error(`[scrcpy:${serial}] Capture error:`, err.message);
+    });
 
-      proc.stderr?.on('data', (data: Buffer) => {
-        console.error(`[scrcpy:${serial}] ${data.toString().trim()}`);
-      });
+    capture.on('stopped', () => {
+      console.log(`[scrcpy:${serial}] Capture stopped`);
+      this.instances.delete(serial);
+    });
 
-      proc.on('exit', (code) => {
-        console.log(`[scrcpy:${serial}] Process exited with code ${code}`);
-        this.instances.delete(serial);
-      });
+    this.instances.set(serial, { serial, capture, input });
+    capture.start();
+  }
 
-      this.instances.set(serial, { serial, process: proc, wsPort });
-
-      // Wait briefly for the server to start
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-
-      return wsPort;
-    } catch (error) {
-      console.error(`Failed to start scrcpy for ${serial}:`, error);
-      throw error;
-    }
+  handleInput(serial: string, event: InputEvent): void {
+    const instance = this.instances.get(serial);
+    if (!instance) return;
+    instance.input.handleInput(event);
   }
 
   stopScrcpy(serial: string): void {
     const instance = this.instances.get(serial);
     if (!instance) return;
 
-    console.log(`Stopping ws-scrcpy for device ${serial}`);
-    instance.process.kill('SIGTERM');
+    console.log(`Stopping screen capture for device ${serial}`);
+    instance.capture.stop();
     this.instances.delete(serial);
   }
 
@@ -90,9 +71,5 @@ export class ScrcpyService {
 
   isRunning(serial: string): boolean {
     return this.instances.has(serial);
-  }
-
-  getPort(serial: string): number | undefined {
-    return this.instances.get(serial)?.wsPort;
   }
 }

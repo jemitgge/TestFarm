@@ -13,12 +13,17 @@ async function main() {
 
   const adbService = new AdbService(config.adbPath);
   const serverConnection = new ServerConnection(config);
-  const scrcpyService = new ScrcpyService(config.scrcpyPort);
+  const scrcpyService = new ScrcpyService(config.adbPath);
   const deviceMonitor = new DeviceMonitor(
     adbService,
     serverConnection,
     config.pollIntervalMs,
   );
+
+  // Wire frame pipeline: ScrcpyService → ServerConnection → Server
+  scrcpyService.setFrameHandler((serial, frame) => {
+    serverConnection.sendFrame(serial, frame);
+  });
 
   // Connect to server
   try {
@@ -31,9 +36,9 @@ async function main() {
   // Handle scrcpy start/stop requests from server
   serverConnection.on('START_SCRCPY', async (data: { serial: string; requestId: string }) => {
     try {
-      const wsPort = await scrcpyService.startScrcpy(data.serial);
-      serverConnection.notifyScrcpyReady(data.serial, wsPort);
-      console.log(`Scrcpy started for ${data.serial} on port ${wsPort}`);
+      await scrcpyService.startScrcpy(data.serial);
+      serverConnection.notifyScrcpyReady(data.serial);
+      console.log(`Scrcpy started for ${data.serial}`);
     } catch (error) {
       console.error(`Failed to start scrcpy for ${data.serial}:`, error);
     }
@@ -42,6 +47,11 @@ async function main() {
   serverConnection.on('STOP_SCRCPY', (data: { serial: string }) => {
     scrcpyService.stopScrcpy(data.serial);
     console.log(`Scrcpy stopped for ${data.serial}`);
+  });
+
+  // Handle input events from server → device
+  serverConnection.on('SCRCPY_INPUT', (data: { serial: string; input: any }) => {
+    scrcpyService.handleInput(data.serial, data.input);
   });
 
   // Start monitoring devices

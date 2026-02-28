@@ -7,7 +7,7 @@ import {
   OnGatewayConnection,
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
-import { Logger, Inject } from '@nestjs/common';
+import { Logger, Inject, forwardRef } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { DEVICE_REPOSITORY, IDeviceRepository } from '../../domain/repositories/device.repository';
 import { SESSION_REPOSITORY, ISessionRepository } from '../../domain/repositories/session.repository';
@@ -35,6 +35,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     private readonly deviceRepository: IDeviceRepository,
     @Inject(SESSION_REPOSITORY)
     private readonly sessionRepository: ISessionRepository,
+    @Inject(forwardRef(() => AgentGateway))
     private readonly agentGateway: AgentGateway,
   ) {}
 
@@ -46,7 +47,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     const session = this.activeSessions.get(client.id);
     if (session) {
       // Notify agent to stop scrcpy
-      this.agentGateway.server.emit('STOP_SCRCPY', {
+      this.agentGateway.sendToComputer(session.computerId, 'STOP_SCRCPY', {
         serial: session.deviceSerial,
       });
 
@@ -58,7 +59,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
       }
 
       // Mark device as online again
-      const device = await this.deviceRepository.findById(session.sessionId);
+      const device = await this.deviceRepository.findByComputerIdAndSerial(session.computerId, session.deviceSerial);
       if (device) {
         device.markOnline();
         await this.deviceRepository.update(device);
@@ -80,25 +81,27 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
       return;
     }
 
-    // Find which computer this device belongs to
     const computerId = device.computerId;
 
-    // Request agent to start scrcpy for this device
     this.logger.log(`Requesting scrcpy start for device ${device.serial} on computer ${computerId}`);
 
-    // Send start command to the agent
-    // The agent will respond with SCRCPY_READY event containing the wsPort
-    this.agentGateway.server.emit('START_SCRCPY', {
+    // Send start command to the specific agent
+    const sent = this.agentGateway.sendToComputer(computerId, 'START_SCRCPY', {
       serial: device.serial,
       requestId: data.sessionId,
     });
+
+    if (!sent) {
+      client.emit('scrcpy:error', { message: 'Agent not connected' });
+      return;
+    }
 
     // Store pending session
     this.activeSessions.set(client.id, {
       clientSocketId: client.id,
       computerId,
       deviceSerial: device.serial,
-      agentWsPort: 0, // Will be updated when agent responds
+      agentWsPort: 0,
       sessionId: data.sessionId,
     });
 
@@ -116,8 +119,8 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     const session = this.activeSessions.get(client.id);
     if (!session) return;
 
-    // Forward input events to the agent's ws-scrcpy
-    this.agentGateway.server.emit('scrcpy:input', {
+    // Forward input events to the specific agent
+    this.agentGateway.sendToComputer(session.computerId, 'SCRCPY_INPUT', {
       serial: session.deviceSerial,
       input: data,
     });
@@ -128,7 +131,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     const session = this.activeSessions.get(client.id);
     if (!session) return;
 
-    this.agentGateway.server.emit('STOP_SCRCPY', {
+    this.agentGateway.sendToComputer(session.computerId, 'STOP_SCRCPY', {
       serial: session.deviceSerial,
     });
 
@@ -136,7 +139,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     client.emit('scrcpy:stopped');
   }
 
-  // Called when agent reports scrcpy is ready
+  /** Called when agent reports scrcpy is ready */
   notifyScrcpyReady(computerId: string, serial: string, wsPort: number) {
     for (const [socketId, session] of this.activeSessions) {
       if (session.computerId === computerId && session.deviceSerial === serial) {
@@ -152,7 +155,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     }
   }
 
-  // Forward video frame from agent to client
+  /** Forward video frame from agent to web client */
   forwardVideoFrame(serial: string, frameData: Buffer) {
     for (const [socketId, session] of this.activeSessions) {
       if (session.deviceSerial === serial) {

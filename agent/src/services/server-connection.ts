@@ -5,13 +5,13 @@ import {
   AgentHelloMessage,
   DevicesSyncMessage,
   DeviceInfo,
-  ServerToAgentMessage,
 } from '@testfarm/shared';
+
+type EventHandler = (...args: any[]) => void;
 
 export class ServerConnection {
   private socket: Socket | null = null;
-  private reconnectAttempts = 0;
-  private maxReconnectAttempts = Infinity;
+  private readonly handlers = new Map<string, EventHandler[]>();
 
   constructor(private readonly config: AgentConfig) {}
 
@@ -26,7 +26,6 @@ export class ServerConnection {
 
       this.socket.on('connect', () => {
         console.log('Connected to TestFarm server');
-        this.reconnectAttempts = 0;
 
         const hello: AgentHelloMessage = {
           type: 'AGENT_HELLO',
@@ -51,20 +50,8 @@ export class ServerConnection {
         reject(new Error(data.reason));
       });
 
-      this.socket.on('START_SCRCPY', (data: { serial: string; requestId: string }) => {
-        console.log(`Start scrcpy requested for device: ${data.serial}`);
-        // Will be handled by ScrcpyService
-        this.emit('start-scrcpy', data);
-      });
-
-      this.socket.on('STOP_SCRCPY', (data: { serial: string }) => {
-        console.log(`Stop scrcpy requested for device: ${data.serial}`);
-        this.emit('stop-scrcpy', data);
-      });
-
       this.socket.on('disconnect', () => {
         console.log('Disconnected from server');
-        this.reconnectAttempts++;
       });
 
       this.socket.on('connect_error', (error) => {
@@ -84,22 +71,24 @@ export class ServerConnection {
     this.socket.emit('DEVICES_SYNC', msg);
   }
 
-  notifyScrcpyReady(serial: string, wsPort: number): void {
+  /** Send a video frame to the server */
+  sendFrame(serial: string, frameData: Buffer): void {
     if (!this.socket?.connected) return;
+    this.socket.emit('SCRCPY_FRAME', { serial }, frameData);
+  }
 
+  notifyScrcpyReady(serial: string): void {
+    if (!this.socket?.connected) return;
     this.socket.emit('SCRCPY_READY', {
       type: 'SCRCPY_READY',
       serial,
-      wsPort,
+      wsPort: 0, // Direct streaming mode, no separate WS port
     });
   }
 
-  on(event: string, handler: (...args: any[]) => void): void {
+  /** Register a handler for server events */
+  on(event: string, handler: EventHandler): void {
     this.socket?.on(event, handler);
-  }
-
-  private emit(event: string, data: any): void {
-    this.socket?.emit(event, data);
   }
 
   disconnect(): void {

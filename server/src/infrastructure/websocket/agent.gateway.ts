@@ -7,11 +7,12 @@ import {
   MessageBody,
   ConnectedSocket,
 } from '@nestjs/websockets';
-import { Inject, Logger } from '@nestjs/common';
+import { Inject, Logger, forwardRef } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { AgentHelloMessage, DevicesSyncMessage, ScrcpyReadyMessage } from '@testfarm/shared';
 import { COMPUTER_REPOSITORY, IComputerRepository } from '../../domain/repositories/computer.repository';
 import { SyncDevicesUseCase } from '../../application/usecases/device/sync-devices.usecase';
+import { ScrcpyProxyGateway } from './scrcpy-proxy.gateway';
 
 @WebSocketGateway({ namespace: '/ws/agent', cors: true })
 export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -28,6 +29,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @Inject(COMPUTER_REPOSITORY)
     private readonly computerRepository: IComputerRepository,
     private readonly syncDevices: SyncDevicesUseCase,
+    @Inject(forwardRef(() => ScrcpyProxyGateway))
+    private readonly scrcpyProxy: ScrcpyProxyGateway,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -98,16 +101,34 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() data: ScrcpyReadyMessage,
   ) {
-    this.logger.log(`Scrcpy ready for device ${data.serial} on port ${data.wsPort}`);
-    // Notify the scrcpy proxy that the stream is ready
-    this.server.emit('scrcpy:ready', {
-      computerId: this.socketToComputer.get(client.id),
-      serial: data.serial,
-      wsPort: data.wsPort,
-    });
+    const computerId = this.socketToComputer.get(client.id);
+    if (!computerId) return;
+
+    this.logger.log(`Scrcpy ready for device ${data.serial}`);
+    this.scrcpyProxy.notifyScrcpyReady(computerId, data.serial, data.wsPort);
   }
 
-  // Send command to specific agent
+  @SubscribeMessage('SCRCPY_FRAME')
+  handleScrcpyFrame(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { serial: string },
+    // Binary frame comes as second argument via Socket.IO binary
+  ) {
+    // Socket.IO sends binary as additional args; access via raw listener
+  }
+
+  /** Send command to specific agent by computerId */
+  sendToComputer(computerId: string, event: string, data: any): boolean {
+    for (const [socketId, cid] of this.socketToComputer) {
+      if (cid === computerId) {
+        this.server.to(socketId).emit(event, data);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Send command to specific agent by agentKey */
   sendToAgent(agentKey: string, event: string, data: any): boolean {
     const socketId = this.agentSockets.get(agentKey);
     if (!socketId) return false;
@@ -117,5 +138,18 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   getConnectedAgentKeys(): string[] {
     return Array.from(this.agentSockets.keys());
+  }
+
+  /** Called after init to set up raw binary frame forwarding */
+  afterInit() {
+    // Listen for raw SCRCPY_FRAME events with binary data
+    this.server?.use((socket, next) => {
+      socket.on('SCRCPY_FRAME', (header: { serial: string }, frameData: Buffer) => {
+        if (header?.serial && frameData) {
+          this.scrcpyProxy.forwardVideoFrame(header.serial, frameData);
+        }
+      });
+      next();
+    });
   }
 }
