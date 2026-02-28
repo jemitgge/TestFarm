@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './store/auth.store';
 import Layout from './components/layout/Layout';
@@ -8,6 +8,9 @@ import DashboardPage from './pages/DashboardPage';
 import ComputersPage from './pages/ComputersPage';
 import DevicesPage from './pages/DevicesPage';
 import RemotePage from './pages/RemotePage';
+import ComputerDetailPage from './pages/ComputerDetailPage';
+import SessionsPage from './pages/SessionsPage';
+import AdminPage from './pages/AdminPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
@@ -48,8 +51,11 @@ export default function App() {
       >
         <Route path="/" element={<DashboardPage />} />
         <Route path="/computers" element={<ComputersPage />} />
+        <Route path="/computers/:id" element={<ComputerDetailPage />} />
         <Route path="/devices" element={<DevicesPage />} />
         <Route path="/remote/:sessionId" element={<RemotePage />} />
+        <Route path="/sessions" element={<SessionsPage />} />
+        <Route path="/admin" element={<AdminPage />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

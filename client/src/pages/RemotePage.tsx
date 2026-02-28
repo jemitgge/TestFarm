@@ -1,4 +1,3 @@
-import React from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
 import RemoteScreen from '../components/remote/RemoteScreen';
