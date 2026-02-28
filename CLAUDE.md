@@ -45,6 +45,15 @@
 5. **결과 문서화**: `tasks/todo.md`에 검토 섹션 추가
 6. **교훈 기록**: 수정 후 `tasks/lessons.md` 업데이트
 
+## Skills
+
+| 스킬 | 설명 |
+|------|------|
+| `verify-server-architecture` | NestJS Clean Architecture 계층 정합성 검증 (엔티티-레포-유스케이스-컨트롤러-모듈 와이어링) |
+| `verify-client-patterns` | React 클라이언트 패턴 검증 (라우트 등록, shared 타입, React import 금지, 다크모드) |
+| `verify-implementation` | 프로젝트의 모든 verify 스킬을 순차 실행하여 통합 검증 보고서 생성 |
+| `manage-skills` | 세션 변경사항 분석하여 검증 스킬 누락 탐지 및 관리 |
+
 ## 핵심 원칙
 
 - **단순함 우선**: 모든 변경은 최대한 단순하게. 건드리는 코드는 최소화.

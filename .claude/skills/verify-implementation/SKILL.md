@@ -27,8 +27,8 @@ description: 프로젝트의 모든 verify 스킬을 순차 실행하여 통합 
 
 | # | 스킬 | 설명 |
 |---|------|------|
-| 1 | `verify-backend-routes` | 백엔드 라우트 패턴 검증 (asyncHandler, isAuthenticated, getDataUserId) |
-| 2 | `verify-frontend-components` | 프론트엔드 컴포넌트 패턴 검증 (IIFE, window.FA 등록, React import) |
+| 1 | `verify-server-architecture` | NestJS Clean Architecture 계층 정합성 검증 (엔티티-레포-유스케이스-컨트롤러-모듈 와이어링) |
+| 2 | `verify-client-patterns` | React 클라이언트 패턴 검증 (라우트 등록, shared 타입, React import 금지, 다크모드) |
 
 ## 워크플로우
 

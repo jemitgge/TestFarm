@@ -28,8 +28,8 @@ description: 세션 변경사항을 분석하여 검증 스킬 누락을 탐지�
 
 | 스킬 | 설명 | 커버 파일 패턴 |
 |------|------|---------------|
-| `verify-backend-routes` | 백엔드 라우트 패턴 검증 (asyncHandler, isAuthenticated, getDataUserId) | `FamilyAsset/server/routes/*.js` |
-| `verify-frontend-components` | 프론트엔드 컴포넌트 패턴 검증 (IIFE, window.FA 등록, React import) | `FamilyAsset/public/js/components/*.js` |
+| `verify-server-architecture` | NestJS Clean Architecture 계층 정합성 검증 | `server/src/**/*.ts` |
+| `verify-client-patterns` | React 클라이언트 패턴 검증 (라우트, 타입, 다크모드) | `client/src/**/*.tsx` |
 
 ## 워크플로우
 
