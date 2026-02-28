@@ -1,0 +1,33 @@
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
+import { SessionStatus } from '@testfarm/shared';
+import { UserOrmEntity } from './user.orm-entity';
+import { DeviceOrmEntity } from './device.orm-entity';
+
+@Entity('sessions')
+export class SessionOrmEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ name: 'user_id' })
+  userId: string;
+
+  @Column({ name: 'device_id' })
+  deviceId: string;
+
+  @CreateDateColumn({ name: 'started_at' })
+  startedAt: Date;
+
+  @Column({ name: 'ended_at', type: 'timestamp', nullable: true })
+  endedAt: Date;
+
+  @Column({ length: 20, default: SessionStatus.ACTIVE })
+  status: SessionStatus;
+
+  @ManyToOne(() => UserOrmEntity)
+  @JoinColumn({ name: 'user_id' })
+  user: UserOrmEntity;
+
+  @ManyToOne(() => DeviceOrmEntity)
+  @JoinColumn({ name: 'device_id' })
+  device: DeviceOrmEntity;
+}

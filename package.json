@@ -1,0 +1,27 @@
+{
+  "name": "testfarm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Remote device test farm system",
+  "workspaces": [
+    "shared",
+    "server",
+    "client",
+    "agent"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev --workspace=server",
+    "dev:client": "npm run dev --workspace=client",
+    "dev:agent": "npm run dev --workspace=agent",
+    "build:server": "npm run build --workspace=server",
+    "build:client": "npm run build --workspace=client",
+    "build:agent": "npm run build --workspace=agent",
+    "build:shared": "npm run build --workspace=shared",
+    "build": "npm run build:shared && npm run build:server && npm run build:client && npm run build:agent",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

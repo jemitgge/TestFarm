@@ -1,0 +1,46 @@
+import { Controller, Get, Post, Param, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { UserRole } from '@testfarm/shared';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../decorators/roles.decorator';
+import { CurrentUser } from '../decorators/current-user.decorator';
+import { ListDevicesUseCase } from '../../application/usecases/device/list-devices.usecase';
+import { ConnectDeviceUseCase } from '../../application/usecases/device/connect-device.usecase';
+import { DisconnectDeviceUseCase } from '../../application/usecases/device/disconnect-device.usecase';
+import { User } from '../../domain/entities/user.entity';
+
+@ApiTags('devices')
+@ApiBearerAuth()
+@Controller('devices')
+@UseGuards(JwtAuthGuard, RolesGuard)
+export class DeviceController {
+  constructor(
+    private readonly listDevices: ListDevicesUseCase,
+    private readonly connectDevice: ConnectDeviceUseCase,
+    private readonly disconnectDevice: DisconnectDeviceUseCase,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List all devices' })
+  async list() {
+    const devices = await this.listDevices.execute();
+    return { data: devices };
+  }
+
+  @Post(':id/connect')
+  @Roles(UserRole.ADMIN, UserRole.TESTER)
+  @ApiOperation({ summary: 'Connect to a device for remote control' })
+  async connect(@Param('id') id: string, @CurrentUser() user: User) {
+    const session = await this.connectDevice.execute(id, user);
+    return { data: session };
+  }
+
+  @Post('sessions/:sessionId/disconnect')
+  @Roles(UserRole.ADMIN, UserRole.TESTER)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Disconnect from a device' })
+  async disconnect(@Param('sessionId') sessionId: string) {
+    await this.disconnectDevice.execute(sessionId);
+  }
+}

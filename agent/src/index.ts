@@ -1,0 +1,68 @@
+import { loadConfig } from './config';
+import { AdbService } from './services/adb.service';
+import { ServerConnection } from './services/server-connection';
+import { DeviceMonitor } from './services/device-monitor';
+import { ScrcpyService } from './services/scrcpy.service';
+
+async function main() {
+  console.log('TestFarm Agent starting...');
+
+  const config = loadConfig();
+  console.log(`Server: ${config.serverUrl}`);
+  console.log(`Computer ID: ${config.computerId}`);
+
+  const adbService = new AdbService(config.adbPath);
+  const serverConnection = new ServerConnection(config);
+  const scrcpyService = new ScrcpyService(config.scrcpyPort);
+  const deviceMonitor = new DeviceMonitor(
+    adbService,
+    serverConnection,
+    config.pollIntervalMs,
+  );
+
+  // Connect to server
+  try {
+    await serverConnection.connect();
+  } catch (error) {
+    console.error('Failed to connect to server:', error);
+    process.exit(1);
+  }
+
+  // Handle scrcpy start/stop requests from server
+  serverConnection.on('START_SCRCPY', async (data: { serial: string; requestId: string }) => {
+    try {
+      const wsPort = await scrcpyService.startScrcpy(data.serial);
+      serverConnection.notifyScrcpyReady(data.serial, wsPort);
+      console.log(`Scrcpy started for ${data.serial} on port ${wsPort}`);
+    } catch (error) {
+      console.error(`Failed to start scrcpy for ${data.serial}:`, error);
+    }
+  });
+
+  serverConnection.on('STOP_SCRCPY', (data: { serial: string }) => {
+    scrcpyService.stopScrcpy(data.serial);
+    console.log(`Scrcpy stopped for ${data.serial}`);
+  });
+
+  // Start monitoring devices
+  deviceMonitor.start();
+
+  // Graceful shutdown
+  const shutdown = () => {
+    console.log('Shutting down...');
+    deviceMonitor.stop();
+    scrcpyService.stopAll();
+    serverConnection.disconnect();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+
+  console.log('TestFarm Agent is running.');
+}
+
+main().catch((error) => {
+  console.error('Fatal error:', error);
+  process.exit(1);
+});
