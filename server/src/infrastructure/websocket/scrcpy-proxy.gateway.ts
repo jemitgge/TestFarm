@@ -114,7 +114,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   @SubscribeMessage('scrcpy:input')
   handleScrcpyInput(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { type: string; [key: string]: any },
+    @MessageBody() data: Record<string, unknown>,
   ) {
     const session = this.activeSessions.get(client.id);
     if (!session) return;

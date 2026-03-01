@@ -4,6 +4,13 @@ function getToken(): string | null {
   return localStorage.getItem('tf_token');
 }
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
@@ -21,8 +28,15 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   });
 
   if (!response.ok) {
+    // 401 → auto logout
+    if (response.status === 401 && token) {
+      localStorage.removeItem('tf_token');
+      window.location.href = '/login';
+      throw new ApiError('Session expired', 401);
+    }
+
     const error = await response.json().catch(() => ({ message: response.statusText }));
-    throw new Error(error.message || 'Request failed');
+    throw new ApiError(error.message || 'Request failed', response.status);
   }
 
   if (response.status === 204) return null as T;

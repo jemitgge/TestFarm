@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { User, UserRole } from '@testfarm/shared';
 import { useAuthStore } from '../store/auth.store';
+import { useToast } from '../store/toast.store';
 
 export default function AdminPage() {
   const navigate = useNavigate();
@@ -21,9 +22,11 @@ export default function AdminPage() {
       .finally(() => setLoading(false));
   }, [currentUser, navigate]);
 
+  const toast = useToast();
+
   const handleRoleChange = async (userId: string, newRole: UserRole) => {
     if (userId === currentUser?.id) {
-      alert('You cannot change your own role.');
+      toast.error('You cannot change your own role.');
       return;
     }
     try {
@@ -31,22 +34,24 @@ export default function AdminPage() {
       setUsers((prev) =>
         prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u))
       );
-    } catch (err: any) {
-      alert(err.message);
+      toast.success('Role updated');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to change role');
     }
   };
 
   const handleRemoveUser = async (userId: string, userName: string) => {
     if (userId === currentUser?.id) {
-      alert('You cannot remove yourself.');
+      toast.error('You cannot remove yourself.');
       return;
     }
     if (!confirm(`Are you sure you want to remove user "${userName}"?`)) return;
     try {
       await api.delete(`/users/${userId}`);
       setUsers((prev) => prev.filter((u) => u.id !== userId));
-    } catch (err: any) {
-      alert(err.message);
+      toast.success('User removed');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to remove user');
     }
   };
 

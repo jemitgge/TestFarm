@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { Computer, Device, ComputerStatus, DeviceStatus } from '@testfarm/shared';
 import { useAuthStore } from '../store/auth.store';
+import { useToast } from '../store/toast.store';
 
 // ---------------------------------------------------------------------------
 // Icons
@@ -175,9 +176,12 @@ export default function ComputerDetailPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const toast = useToast();
+
   const handleDelete = async () => {
     if (!id || !confirm('Are you sure you want to remove this computer?')) return;
     await api.delete(`/computers/${id}`);
+    toast.success('Computer removed');
     navigate('/computers');
   };
 
@@ -185,8 +189,8 @@ export default function ComputerDetailPage() {
     try {
       const res = await api.post<{ data: { id: string } }>(`/devices/${deviceId}/connect`);
       navigate(`/remote/${res.data.id}?deviceId=${deviceId}`);
-    } catch (err: any) {
-      alert(err.message);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to connect');
     }
   };
 

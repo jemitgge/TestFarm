@@ -3,6 +3,8 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './store/auth.store';
 import Layout from './components/layout/Layout';
 import LoginPage from './components/auth/LoginPage';
+import ToastContainer from './components/ui/ToastContainer';
+import OfflineBanner from './components/ui/OfflineBanner';
 import AuthCallbackPage from './pages/AuthCallbackPage';
 import DashboardPage from './pages/DashboardPage';
 import ComputersPage from './pages/ComputersPage';
@@ -38,6 +40,9 @@ export default function App() {
   }, [checkAuth]);
 
   return (
+    <>
+    <OfflineBanner />
+    <ToastContainer />
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
@@ -60,5 +65,6 @@ export default function App() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }

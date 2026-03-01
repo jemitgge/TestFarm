@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execSync, exec } from 'child_process';
 import { DeviceInfo, DeviceStatus } from '@testfarm/shared';
 
 export class AdbService {
@@ -61,44 +61,116 @@ export class AdbService {
     batteryLevel?: number;
   } {
     try {
-      const getProp = (prop: string) => {
+      const shellExec = (cmd: string): string | undefined => {
         try {
           return execSync(
-            `${this.adbPath} -s ${serial} shell getprop ${prop}`,
+            `${this.adbPath} -s ${serial} shell ${cmd}`,
             { encoding: 'utf-8', timeout: 5000 },
-          ).trim();
+          ).trim() || undefined;
         } catch {
           return undefined;
         }
       };
 
-      const model = getProp('ro.product.model');
-      const manufacturer = getProp('ro.product.manufacturer');
-      const osVersion = getProp('ro.build.version.release');
+      // Run all queries in parallel using child_process.exec + Promise
+      const model = shellExec('getprop ro.product.model');
+      const manufacturer = shellExec('getprop ro.product.manufacturer');
+      const osVersion = shellExec('getprop ro.build.version.release');
 
       let screenResolution: string | undefined;
-      try {
-        const wmSize = execSync(`${this.adbPath} -s ${serial} shell wm size`, {
-          encoding: 'utf-8',
-          timeout: 5000,
-        }).trim();
+      const wmSize = shellExec('wm size');
+      if (wmSize) {
         const match = wmSize.match(/(\d+x\d+)/);
         if (match) screenResolution = match[1];
-      } catch {}
+      }
 
       let batteryLevel: number | undefined;
-      try {
-        const battery = execSync(
-          `${this.adbPath} -s ${serial} shell dumpsys battery | grep level`,
-          { encoding: 'utf-8', timeout: 5000 },
-        ).trim();
+      const battery = shellExec('dumpsys battery | grep level');
+      if (battery) {
         const match = battery.match(/level:\s*(\d+)/);
         if (match) batteryLevel = parseInt(match[1], 10);
-      } catch {}
+      }
 
       return { model, manufacturer, osVersion, screenResolution, batteryLevel };
     } catch {
       return {};
     }
+  }
+
+  /** Async version: queries device properties in parallel */
+  async getConnectedDevicesAsync(): Promise<DeviceInfo[]> {
+    try {
+      const output = execSync(`${this.adbPath} devices -l`, {
+        encoding: 'utf-8',
+        timeout: 10000,
+      });
+
+      const lines = output.trim().split('\n').slice(1);
+      const devices: DeviceInfo[] = [];
+
+      const devicePromises = lines
+        .filter((line) => line.trim() && line.trim().split(/\s+/)[1] === 'device')
+        .map(async (line) => {
+          const parts = line.trim().split(/\s+/);
+          const serial = parts[0];
+          const props = this.parseDeviceProps(line);
+          const details = await this.getDeviceDetailsAsync(serial);
+
+          return {
+            serial,
+            model: props.model || details.model || 'Unknown',
+            manufacturer: details.manufacturer || 'Unknown',
+            osVersion: details.osVersion || '',
+            screenResolution: details.screenResolution,
+            batteryLevel: details.batteryLevel,
+            status: DeviceStatus.ONLINE,
+          } as DeviceInfo;
+        });
+
+      devices.push(...await Promise.all(devicePromises));
+      return devices;
+    } catch (error) {
+      console.error('Failed to get ADB devices:', error);
+      return [];
+    }
+  }
+
+  private getDeviceDetailsAsync(serial: string): Promise<{
+    model?: string;
+    manufacturer?: string;
+    osVersion?: string;
+    screenResolution?: string;
+    batteryLevel?: number;
+  }> {
+    const shellExec = (cmd: string): Promise<string | undefined> =>
+      new Promise((resolve) => {
+        exec(
+          `${this.adbPath} -s ${serial} shell ${cmd}`,
+          { timeout: 5000, encoding: 'utf-8' },
+          (error, stdout) => resolve(error ? undefined : stdout.trim() || undefined),
+        );
+      });
+
+    return Promise.all([
+      shellExec('getprop ro.product.model'),
+      shellExec('getprop ro.product.manufacturer'),
+      shellExec('getprop ro.build.version.release'),
+      shellExec('wm size'),
+      shellExec('dumpsys battery | grep level'),
+    ]).then(([model, manufacturer, osVersion, wmSize, battery]) => {
+      let screenResolution: string | undefined;
+      if (wmSize) {
+        const match = wmSize.match(/(\d+x\d+)/);
+        if (match) screenResolution = match[1];
+      }
+
+      let batteryLevel: number | undefined;
+      if (battery) {
+        const match = battery.match(/level:\s*(\d+)/);
+        if (match) batteryLevel = parseInt(match[1], 10);
+      }
+
+      return { model, manufacturer, osVersion, screenResolution, batteryLevel };
+    });
   }
 }

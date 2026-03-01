@@ -1,13 +1,7 @@
 import { exec } from 'child_process';
+import type { InputEvent } from '@testfarm/shared';
 
-export interface InputEvent {
-  type: string;
-  x?: number;
-  y?: number;
-  pressure?: number;
-  keyCode?: number;
-  key?: string;
-}
+export type { InputEvent };
 
 /**
  * Translates remote input events to ADB input commands.

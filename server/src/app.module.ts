@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { APP_GUARD } from '@nestjs/core';
 import { ComputerModule } from './modules/computer/computer.module';
 import { DeviceModule } from './modules/device/device.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { SessionModule } from './modules/session/session.module';
 import { WebsocketModule } from './modules/websocket/websocket.module';
 import { VersionController } from './presentation/controllers/version.controller';
+import { HealthController } from './presentation/controllers/health.controller';
 
 @Module({
   imports: [
@@ -29,12 +32,22 @@ import { VersionController } from './presentation/controllers/version.controller
         logging: configService.get('DB_LOGGING', 'false') === 'true',
       }),
     }),
+    ThrottlerModule.forRoot([{
+      ttl: 60000,
+      limit: 100,
+    }]),
     ComputerModule,
     DeviceModule,
     AuthModule,
     SessionModule,
     WebsocketModule,
   ],
-  controllers: [VersionController],
+  controllers: [VersionController, HealthController],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
 export class AppModule {}

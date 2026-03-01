@@ -99,6 +99,10 @@ export interface ScrcpyReadyMessage {
   wsPort: number;
 }
 
+export interface ScrcpyFrameMessage {
+  serial: string;
+}
+
 export type AgentToServerMessage =
   | AgentHelloMessage
   | DevicesSyncMessage
@@ -128,11 +132,29 @@ export interface AuthFailMessage {
   reason: string;
 }
 
+export interface ScrcpyInputMessage {
+  type: 'SCRCPY_INPUT';
+  serial: string;
+  input: InputEvent;
+}
+
 export type ServerToAgentMessage =
   | AuthOkMessage
   | StartScrcpyMessage
   | StopScrcpyMessage
-  | AuthFailMessage;
+  | AuthFailMessage
+  | ScrcpyInputMessage;
+
+// --- Input Event ---
+
+export interface InputEvent {
+  type: string;
+  x?: number;
+  y?: number;
+  pressure?: number;
+  keyCode?: number;
+  key?: string;
+}
 
 // --- API DTOs ---
 

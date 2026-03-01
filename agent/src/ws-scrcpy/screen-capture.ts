@@ -80,10 +80,11 @@ export class ScreenCapture extends EventEmitter {
       this.emit('error', err);
     });
 
-    // Kill if takes too long
+    // Kill if takes too long, ensure flag reset
     setTimeout(() => {
       if (this.capturing) {
         proc.kill('SIGKILL');
+        this.capturing = false;
       }
     }, 3000);
   }

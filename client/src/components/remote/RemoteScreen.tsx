@@ -9,11 +9,20 @@ interface RemoteScreenProps {
 
 type ConnectionState = 'connecting' | 'waiting' | 'streaming' | 'error' | 'disconnected';
 
+interface Ripple {
+  id: number;
+  x: number;
+  y: number;
+}
+
+let rippleId = 0;
+
 export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: RemoteScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [errorMessage, setErrorMessage] = useState('');
+  const [ripples, setRipples] = useState<Ripple[]>([]);
   const { isConnected, emit, on } = useWebSocket({ namespace: '/ws/scrcpy' });
 
   // Start scrcpy session
@@ -23,9 +32,8 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
     emit('scrcpy:start', { sessionId, deviceId });
     setConnectionState('waiting');
 
-    const unsubReady = on('scrcpy:ready', (data: any) => {
+    const unsubReady = on<Record<string, unknown>>('scrcpy:ready', () => {
       setConnectionState('streaming');
-      console.log('Scrcpy ready:', data);
     });
 
     const unsubFrame = on('scrcpy:frame', (frameData: ArrayBuffer) => {
@@ -57,19 +65,22 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const blob = new Blob([frameData], { type: 'image/jpeg' });
+    const blob = new Blob([frameData], { type: 'image/png' });
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
-      canvas.width = img.width;
-      canvas.height = img.height;
+      // Only resize canvas when dimensions change to avoid reflow
+      if (canvas.width !== img.width || canvas.height !== img.height) {
+        canvas.width = img.width;
+        canvas.height = img.height;
+      }
       ctx.drawImage(img, 0, 0);
       URL.revokeObjectURL(url);
     };
     img.src = url;
   }, []);
 
-  // Touch input handling
+  // Touch input handling with ripple feedback
   const handlePointerEvent = useCallback((e: React.PointerEvent, type: 'down' | 'move' | 'up') => {
     const canvas = canvasRef.current;
     if (!canvas || connectionState !== 'streaming') return;
@@ -77,6 +88,17 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
     const rect = canvas.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
+
+    // Show ripple on touch down
+    if (type === 'down') {
+      const id = ++rippleId;
+      const pixelX = e.clientX - rect.left;
+      const pixelY = e.clientY - rect.top;
+      setRipples((prev) => [...prev, { id, x: pixelX, y: pixelY }]);
+      setTimeout(() => {
+        setRipples((prev) => prev.filter((r) => r.id !== id));
+      }, 500);
+    }
 
     emit('scrcpy:input', {
       type: `touch_${type}`,
@@ -117,6 +139,16 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
     };
   }, [connectionState, emit]);
 
+  // Screenshot save
+  const handleScreenshot = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const link = document.createElement('a');
+    link.download = `testfarm-${deviceId}-${Date.now()}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }, [deviceId]);
+
   return (
     <div ref={containerRef} className="flex flex-col items-center h-full">
       {connectionState === 'connecting' && (
@@ -155,16 +187,26 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       )}
 
       {(connectionState === 'streaming' || connectionState === 'waiting') && (
-        <canvas
-          ref={canvasRef}
-          className={`max-h-full max-w-full object-contain cursor-pointer ${
-            connectionState === 'waiting' ? 'hidden' : ''
-          }`}
-          style={{ touchAction: 'none' }}
-          onPointerDown={(e) => handlePointerEvent(e, 'down')}
-          onPointerMove={(e) => handlePointerEvent(e, 'move')}
-          onPointerUp={(e) => handlePointerEvent(e, 'up')}
-        />
+        <div className="relative inline-block">
+          <canvas
+            ref={canvasRef}
+            className={`max-h-full max-w-full object-contain cursor-pointer ${
+              connectionState === 'waiting' ? 'hidden' : ''
+            }`}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => handlePointerEvent(e, 'down')}
+            onPointerMove={(e) => handlePointerEvent(e, 'move')}
+            onPointerUp={(e) => handlePointerEvent(e, 'up')}
+          />
+          {/* Touch ripple overlay */}
+          {ripples.map((r) => (
+            <span
+              key={r.id}
+              className="absolute pointer-events-none rounded-full bg-white/40 animate-ping"
+              style={{ left: r.x - 12, top: r.y - 12, width: 24, height: 24 }}
+            />
+          ))}
+        </div>
       )}
 
       {/* Device control buttons */}
@@ -176,6 +218,8 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
           <ControlButton label="Vol+" onClick={() => emit('scrcpy:input', { type: 'volume_up' })} />
           <ControlButton label="Vol-" onClick={() => emit('scrcpy:input', { type: 'volume_down' })} />
           <ControlButton label="Power" onClick={() => emit('scrcpy:input', { type: 'power' })} />
+          <span className="w-px h-6 bg-gray-300 dark:bg-gray-600" />
+          <ControlButton label="Screenshot" onClick={handleScreenshot} />
         </div>
       )}
     </div>

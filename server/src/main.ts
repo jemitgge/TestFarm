@@ -7,8 +7,11 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  const configService = app.get(ConfigService);
+  const clientUrl = configService.get<string>('CLIENT_URL', 'http://localhost:5173');
+
   app.enableCors({
-    origin: true,
+    origin: clientUrl === '*' ? true : clientUrl.split(',').map((s) => s.trim()),
     credentials: true,
   });
 
@@ -33,7 +36,6 @@ async function bootstrap() {
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('api/docs', app, document);
 
-  const configService = app.get(ConfigService);
   const port = configService.get<number>('PORT', 3000);
 
   await app.listen(port);

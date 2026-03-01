@@ -31,8 +31,8 @@ export class DeviceMonitor {
     }
   }
 
-  private syncDevices(): void {
-    const devices = this.adbService.getConnectedDevices();
+  private async syncDevices(): Promise<void> {
+    const devices = await this.adbService.getConnectedDevicesAsync();
     const currentSerials = new Set(devices.map((d) => d.serial));
     const previousSerials = new Set(this.lastDevices.keys());
 

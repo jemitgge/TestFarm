@@ -9,6 +9,7 @@ interface UseWebSocketOptions {
 export function useWebSocket({ namespace, autoConnect = true }: UseWebSocketOptions) {
   const socketRef = useRef<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!autoConnect) return;
@@ -20,8 +21,15 @@ export function useWebSocket({ namespace, autoConnect = true }: UseWebSocketOpti
       },
     });
 
-    socket.on('connect', () => setIsConnected(true));
+    socket.on('connect', () => {
+      setIsConnected(true);
+      setConnectionError(null);
+    });
     socket.on('disconnect', () => setIsConnected(false));
+    socket.on('connect_error', (err) => {
+      setConnectionError(err.message);
+      setIsConnected(false);
+    });
 
     socketRef.current = socket;
 
@@ -31,16 +39,16 @@ export function useWebSocket({ namespace, autoConnect = true }: UseWebSocketOpti
     };
   }, [namespace, autoConnect]);
 
-  const emit = useCallback((event: string, data?: any) => {
+  const emit = useCallback((event: string, data?: Record<string, unknown>) => {
     socketRef.current?.emit(event, data);
   }, []);
 
-  const on = useCallback((event: string, handler: (...args: any[]) => void) => {
-    socketRef.current?.on(event, handler);
+  const on = useCallback(<T = unknown>(event: string, handler: (data: T) => void) => {
+    socketRef.current?.on(event, handler as (...args: unknown[]) => void);
     return () => {
-      socketRef.current?.off(event, handler);
+      socketRef.current?.off(event, handler as (...args: unknown[]) => void);
     };
   }, []);
 
-  return { socket: socketRef.current, isConnected, emit, on };
+  return { socket: socketRef.current, isConnected, connectionError, emit, on };
 }

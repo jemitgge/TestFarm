@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { DeviceStatus } from '@testfarm/shared';
 import { useDevices } from '../hooks/useDevices';
+import { useToast } from '../store/toast.store';
 
 // ---------------------------------------------------------------------------
 // Icons
@@ -201,11 +202,24 @@ export default function DevicesPage() {
   const { devices, loading } = useDevices();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<'all' | DeviceStatus>('all');
+  const [search, setSearch] = useState('');
 
   const filteredDevices = useMemo(() => {
-    if (filter === 'all') return devices;
-    return devices.filter((d) => d.status === filter);
-  }, [devices, filter]);
+    let result = devices;
+    if (filter !== 'all') {
+      result = result.filter((d) => d.status === filter);
+    }
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      result = result.filter(
+        (d) =>
+          d.model?.toLowerCase().includes(q) ||
+          d.serial.toLowerCase().includes(q) ||
+          d.manufacturer?.toLowerCase().includes(q)
+      );
+    }
+    return result;
+  }, [devices, filter, search]);
 
   const counts = useMemo(() => ({
     all: devices.length,
@@ -215,12 +229,14 @@ export default function DevicesPage() {
     [DeviceStatus.ERROR]: devices.filter((d) => d.status === DeviceStatus.ERROR).length,
   }), [devices]);
 
+  const toast = useToast();
+
   const handleConnect = async (deviceId: string) => {
     try {
       const res = await api.post<{ data: { id: string } }>(`/devices/${deviceId}/connect`);
       navigate(`/remote/${res.data.id}?deviceId=${deviceId}`);
-    } catch (err: any) {
-      alert(err.message);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to connect');
     }
   };
 
@@ -234,6 +250,20 @@ export default function DevicesPage() {
         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
           All connected mobile devices across test computers
         </p>
+      </div>
+
+      {/* Search + Filter */}
+      <div className="relative">
+        <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+        </svg>
+        <input
+          type="text"
+          placeholder="Search by model, serial, manufacturer..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition"
+        />
       </div>
 
       {/* Filter tabs */}

@@ -3,6 +3,7 @@ import { AdbService } from './services/adb.service';
 import { ServerConnection } from './services/server-connection';
 import { DeviceMonitor } from './services/device-monitor';
 import { ScrcpyService } from './services/scrcpy.service';
+import type { InputEvent } from '@testfarm/shared';
 
 async function main() {
   console.log('TestFarm Agent starting...');
@@ -50,7 +51,7 @@ async function main() {
   });
 
   // Handle input events from server → device
-  serverConnection.on('SCRCPY_INPUT', (data: { serial: string; input: any }) => {
+  serverConnection.on('SCRCPY_INPUT', (data: { serial: string; input: InputEvent }) => {
     scrcpyService.handleInput(data.serial, data.input);
   });
 

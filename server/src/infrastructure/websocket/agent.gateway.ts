@@ -118,7 +118,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   /** Send command to specific agent by computerId */
-  sendToComputer(computerId: string, event: string, data: any): boolean {
+  sendToComputer(computerId: string, event: string, data: Record<string, unknown>): boolean {
     for (const [socketId, cid] of this.socketToComputer) {
       if (cid === computerId) {
         this.server.to(socketId).emit(event, data);
@@ -129,7 +129,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   /** Send command to specific agent by agentKey */
-  sendToAgent(agentKey: string, event: string, data: any): boolean {
+  sendToAgent(agentKey: string, event: string, data: Record<string, unknown>): boolean {
     const socketId = this.agentSockets.get(agentKey);
     if (!socketId) return false;
     this.server.to(socketId).emit(event, data);

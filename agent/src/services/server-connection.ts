@@ -7,6 +7,7 @@ import {
   DeviceInfo,
 } from '@testfarm/shared';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type EventHandler = (...args: any[]) => void;
 
 export class ServerConnection {
