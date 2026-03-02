@@ -9,6 +9,7 @@ import {
 } from '@nestjs/websockets';
 import { Logger, Inject, forwardRef } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
+import { SkipThrottle } from '@nestjs/throttler';
 import { DEVICE_REPOSITORY, IDeviceRepository } from '../../domain/repositories/device.repository';
 import { SESSION_REPOSITORY, ISessionRepository } from '../../domain/repositories/session.repository';
 import { AgentGateway } from './agent.gateway';
@@ -21,7 +22,8 @@ interface ScrcpySession {
   sessionId: string;
 }
 
-@WebSocketGateway({ namespace: '/ws/scrcpy', cors: true })
+@SkipThrottle()
+@WebSocketGateway({ namespace: '/ws/scrcpy', cors: { origin: '*' }, maxHttpBufferSize: 10e6 })
 export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
@@ -29,6 +31,8 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   private readonly logger = new Logger(ScrcpyProxyGateway.name);
   // Map: clientSocketId → ScrcpySession
   private readonly activeSessions = new Map<string, ScrcpySession>();
+  // Map: clientSocketId → Socket (direct reference)
+  private readonly clientSockets = new Map<string, Socket>();
 
   constructor(
     @Inject(DEVICE_REPOSITORY)
@@ -40,29 +44,35 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   ) {}
 
   handleConnection(client: Socket) {
+    this.clientSockets.set(client.id, client);
     this.logger.log(`Scrcpy client connected: ${client.id}`);
   }
 
   async handleDisconnect(client: Socket) {
+    this.clientSockets.delete(client.id);
     const session = this.activeSessions.get(client.id);
     if (session) {
-      // Notify agent to stop scrcpy
-      this.agentGateway.sendToComputer(session.computerId, 'STOP_SCRCPY', {
-        serial: session.deviceSerial,
-      });
+      try {
+        // Notify agent to stop scrcpy
+        this.agentGateway.sendToComputer(session.computerId, 'STOP_SCRCPY', {
+          serial: session.deviceSerial,
+        });
 
-      // End the session in DB
-      const dbSession = await this.sessionRepository.findById(session.sessionId);
-      if (dbSession?.isActive()) {
-        dbSession.end();
-        await this.sessionRepository.update(dbSession);
-      }
+        // End the session in DB
+        const dbSession = await this.sessionRepository.findById(session.sessionId);
+        if (dbSession?.isActive()) {
+          dbSession.end();
+          await this.sessionRepository.update(dbSession);
+        }
 
-      // Mark device as online again
-      const device = await this.deviceRepository.findByComputerIdAndSerial(session.computerId, session.deviceSerial);
-      if (device) {
-        device.markOnline();
-        await this.deviceRepository.update(device);
+        // Mark device as online again
+        const device = await this.deviceRepository.findByComputerIdAndSerial(session.computerId, session.deviceSerial);
+        if (device) {
+          device.markOnline();
+          await this.deviceRepository.update(device);
+        }
+      } catch (err) {
+        this.logger.error(`Error during scrcpy disconnect cleanup: ${err}`);
       }
 
       this.activeSessions.delete(client.id);
@@ -73,7 +83,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   @SubscribeMessage('scrcpy:start')
   async handleStartScrcpy(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { sessionId: string; deviceId: string },
+    @MessageBody() data: { sessionId: string; deviceId: string; preferredCodec?: string },
   ) {
     const device = await this.deviceRepository.findById(data.deviceId);
     if (!device) {
@@ -83,12 +93,13 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
 
     const computerId = device.computerId;
 
-    this.logger.log(`Requesting scrcpy start for device ${device.serial} on computer ${computerId}`);
+    this.logger.log(`Requesting scrcpy start for device ${device.serial} on computer ${computerId} (codec: ${data.preferredCodec || 'h264'})`);
 
     // Send start command to the specific agent
     const sent = this.agentGateway.sendToComputer(computerId, 'START_SCRCPY', {
       serial: device.serial,
       requestId: data.sessionId,
+      preferredCodec: data.preferredCodec || 'h264',
     });
 
     if (!sent) {
@@ -140,26 +151,33 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   }
 
   /** Called when agent reports scrcpy is ready */
-  notifyScrcpyReady(computerId: string, serial: string, wsPort: number) {
-    for (const [socketId, session] of this.activeSessions) {
+  notifyScrcpyReady(computerId: string, serial: string, wsPort: number, codec?: string) {
+    for (const [, session] of this.activeSessions) {
       if (session.computerId === computerId && session.deviceSerial === serial) {
         session.agentWsPort = wsPort;
-        this.server.to(socketId).emit('scrcpy:ready', {
-          wsPort,
-          serial,
-          computerId,
-        });
-        this.logger.log(`Scrcpy ready for ${serial}, notified client ${socketId}`);
+        const clientSocket = this.clientSockets.get(session.clientSocketId);
+        if (clientSocket?.connected) {
+          clientSocket.emit('scrcpy:ready', {
+            wsPort,
+            serial,
+            computerId,
+            codec: codec || 'png',
+          });
+          this.logger.log(`Scrcpy ready for ${serial} (codec: ${codec}), notified client ${session.clientSocketId}`);
+        }
         return;
       }
     }
   }
 
   /** Forward video frame from agent to web client */
-  forwardVideoFrame(serial: string, frameData: Buffer) {
-    for (const [socketId, session] of this.activeSessions) {
+  forwardVideoFrame(serial: string, frameData: Buffer, codec?: string, frameType?: string) {
+    for (const [, session] of this.activeSessions) {
       if (session.deviceSerial === serial) {
-        this.server.to(socketId).emit('scrcpy:frame', frameData);
+        const clientSocket = this.clientSockets.get(session.clientSocketId);
+        if (clientSocket?.connected) {
+          clientSocket.emit('scrcpy:frame', { codec, frameType }, frameData);
+        }
       }
     }
   }

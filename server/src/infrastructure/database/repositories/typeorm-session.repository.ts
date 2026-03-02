@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { SessionStatus } from '@testfarm/shared';
 import { ISessionRepository } from '../../../domain/repositories/session.repository';
 import { Session } from '../../../domain/entities/session.entity';
@@ -50,6 +50,28 @@ export class TypeormSessionRepository implements ISessionRepository {
   async update(session: Session): Promise<Session> {
     await this.repo.update(session.id, this.toOrm(session));
     return session;
+  }
+
+  async endAllActive(): Promise<void> {
+    await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ status: SessionStatus.ENDED, endedAt: () => 'CURRENT_TIMESTAMP' })
+      .where('status = :status', { status: SessionStatus.ACTIVE })
+      .execute();
+  }
+
+  async endActiveByDeviceIds(deviceIds: string[]): Promise<void> {
+    if (deviceIds.length === 0) return;
+    await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ status: SessionStatus.ENDED, endedAt: () => 'CURRENT_TIMESTAMP' })
+      .where('status = :status AND device_id IN (:...deviceIds)', {
+        status: SessionStatus.ACTIVE,
+        deviceIds,
+      })
+      .execute();
   }
 
   private toDomain(entity: SessionOrmEntity): Session {

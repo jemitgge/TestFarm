@@ -6,6 +6,28 @@ interface UseWebSocketOptions {
   autoConnect?: boolean;
 }
 
+/**
+ * Derive the Socket.IO server URL.
+ * - If the page is loaded over HTTPS, always use same-origin (relative path)
+ *   so the connection goes through the reverse proxy chain (wss://…).
+ * - Otherwise use VITE_WS_URL env var if set (local dev over HTTP).
+ * - Fallback: same origin.
+ */
+function getServerUrl(namespace: string): string {
+  // On HTTPS pages, never use an explicit HTTP URL — it would be blocked
+  // as Mixed Content. Use same-origin so it routes through the proxy.
+  if (window.location.protocol === 'https:') {
+    return namespace;
+  }
+
+  const base = import.meta.env.VITE_WS_URL;
+  if (base) {
+    return `${base.replace(/\/$/, '')}${namespace}`;
+  }
+  // Same origin — works with Vite proxy or production
+  return namespace;
+}
+
 export function useWebSocket({ namespace, autoConnect = true }: UseWebSocketOptions) {
   const socketRef = useRef<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -14,8 +36,10 @@ export function useWebSocket({ namespace, autoConnect = true }: UseWebSocketOpti
   useEffect(() => {
     if (!autoConnect) return;
 
-    const socket = io(namespace, {
-      transports: ['websocket'],
+    const url = getServerUrl(namespace);
+
+    const socket = io(url, {
+      transports: ['polling', 'websocket'],
       auth: {
         token: localStorage.getItem('tf_token'),
       },

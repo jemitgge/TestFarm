@@ -9,4 +9,6 @@ export interface ISessionRepository {
   findAll(limit?: number, offset?: number): Promise<Session[]>;
   save(session: Session): Promise<Session>;
   update(session: Session): Promise<Session>;
+  endAllActive(): Promise<void>;
+  endActiveByDeviceIds(deviceIds: string[]): Promise<void>;
 }

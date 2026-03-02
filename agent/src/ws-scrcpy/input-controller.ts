@@ -27,6 +27,9 @@ export class InputController {
   }
 
   handleInput(event: InputEvent): void {
+    if (event.type === 'swipe' || event.type === 'scroll') {
+      console.log(`[input:${this.serial}] ${event.type}:`, JSON.stringify(event));
+    }
     switch (event.type) {
       case 'touch_down':
       case 'touch_move':
@@ -68,6 +71,27 @@ export class InputController {
 
       case 'power':
         this.adb('input keyevent KEYCODE_POWER');
+        break;
+
+      case 'swipe':
+        if (event.startX !== undefined && event.startY !== undefined &&
+            event.endX !== undefined && event.endY !== undefined) {
+          const x1 = Math.round(event.startX * this.screenWidth);
+          const y1 = Math.round(event.startY * this.screenHeight);
+          const x2 = Math.round(event.endX * this.screenWidth);
+          const y2 = Math.round(event.endY * this.screenHeight);
+          const dur = event.duration || 300;
+          this.adb(`input swipe ${x1} ${y1} ${x2} ${y2} ${dur}`);
+        }
+        break;
+
+      case 'scroll':
+        if (event.x !== undefined && event.y !== undefined && event.deltaY !== undefined) {
+          const px = Math.round(event.x * this.screenWidth);
+          const py = Math.round(event.y * this.screenHeight);
+          const scrollPx = Math.round(event.deltaY * this.screenHeight * 0.3);
+          this.adb(`input swipe ${px} ${py} ${px} ${py - scrollPx} 200`);
+        }
         break;
     }
   }

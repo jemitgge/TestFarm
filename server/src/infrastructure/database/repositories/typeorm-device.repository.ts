@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { DeviceStatus } from '@testfarm/shared';
 import { IDeviceRepository } from '../../../domain/repositories/device.repository';
 import { Device } from '../../../domain/entities/device.entity';
 import { DeviceOrmEntity } from '../typeorm-entities/device.orm-entity';
@@ -59,6 +60,24 @@ export class TypeormDeviceRepository implements IDeviceRepository {
   async removeByComputerIdAndSerials(computerId: string, serials: string[]): Promise<void> {
     if (serials.length === 0) return;
     await this.repo.delete({ computerId, serial: In(serials) });
+  }
+
+  async markAllOffline(): Promise<void> {
+    await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ status: DeviceStatus.OFFLINE, updatedAt: new Date() })
+      .where('status != :status', { status: DeviceStatus.OFFLINE })
+      .execute();
+  }
+
+  async markOfflineByComputerId(computerId: string): Promise<void> {
+    await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ status: DeviceStatus.OFFLINE, updatedAt: new Date() })
+      .where('computerId = :computerId AND status != :status', { computerId, status: DeviceStatus.OFFLINE })
+      .execute();
   }
 
   private toDomain(entity: DeviceOrmEntity): Device {

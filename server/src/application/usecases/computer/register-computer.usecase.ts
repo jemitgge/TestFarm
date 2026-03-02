@@ -19,6 +19,18 @@ export class RegisterComputerUseCase {
   ) {}
 
   async execute(input: RegisterComputerInput): Promise<Computer> {
+    // Check if a computer with the same hostname already exists
+    const existing = await this.computerRepository.findByHostname(input.hostname);
+    if (existing) {
+      // Re-register: update existing computer with new agentKey
+      const newAgentKey = `tf_agent_${randomBytes(32).toString('hex')}`;
+      existing.agentKey = newAgentKey;
+      existing.ip = input.ip;
+      existing.os = `${input.os} ${input.osVersion}`;
+      existing.updatedAt = new Date();
+      return this.computerRepository.update(existing);
+    }
+
     const agentKey = `tf_agent_${randomBytes(32).toString('hex')}`;
 
     const computer = new Computer({

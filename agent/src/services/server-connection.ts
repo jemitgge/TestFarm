@@ -21,8 +21,8 @@ export class ServerConnection {
       this.socket = io(this.config.serverWsUrl, {
         transports: ['websocket'],
         reconnection: true,
-        reconnectionDelay: 3000,
-        reconnectionDelayMax: 30000,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 10000,
       });
 
       this.socket.on('connect', () => {
@@ -72,18 +72,19 @@ export class ServerConnection {
     this.socket.emit('DEVICES_SYNC', msg);
   }
 
-  /** Send a video frame to the server */
-  sendFrame(serial: string, frameData: Buffer): void {
+  /** Send a video frame/chunk to the server with codec metadata */
+  sendFrame(serial: string, codec: string, frameType: string, frameData: Buffer): void {
     if (!this.socket?.connected) return;
-    this.socket.emit('SCRCPY_FRAME', { serial }, frameData);
+    this.socket.emit('SCRCPY_FRAME', { serial, codec, frameType }, frameData);
   }
 
-  notifyScrcpyReady(serial: string): void {
+  notifyScrcpyReady(serial: string, codec: 'h264' | 'png' = 'png'): void {
     if (!this.socket?.connected) return;
     this.socket.emit('SCRCPY_READY', {
       type: 'SCRCPY_READY',
       serial,
-      wsPort: 0, // Direct streaming mode, no separate WS port
+      wsPort: 0,
+      codec,
     });
   }
 

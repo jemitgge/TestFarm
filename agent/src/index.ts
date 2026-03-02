@@ -2,7 +2,7 @@ import { loadConfig } from './config';
 import { AdbService } from './services/adb.service';
 import { ServerConnection } from './services/server-connection';
 import { DeviceMonitor } from './services/device-monitor';
-import { ScrcpyService } from './services/scrcpy.service';
+import { ScrcpyService, Codec } from './services/scrcpy.service';
 import type { InputEvent } from '@testfarm/shared';
 
 async function main() {
@@ -22,8 +22,13 @@ async function main() {
   );
 
   // Wire frame pipeline: ScrcpyService → ServerConnection → Server
-  scrcpyService.setFrameHandler((serial, frame) => {
-    serverConnection.sendFrame(serial, frame);
+  let frameSentCount = 0;
+  scrcpyService.setFrameHandler((serial, codec, frameType, frame) => {
+    frameSentCount++;
+    if (frameSentCount === 1 || frameSentCount % 100 === 0) {
+      console.log(`[frame-pipeline] Sending frame #${frameSentCount} (${codec}/${frameType}, ${frame.length} bytes) for ${serial}`);
+    }
+    serverConnection.sendFrame(serial, codec, frameType, frame);
   });
 
   // Connect to server
@@ -34,12 +39,33 @@ async function main() {
     process.exit(1);
   }
 
+  // Stop scrcpy only on prolonged disconnects (not transient ones like IDR restart)
+  let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  serverConnection.on('disconnect', () => {
+    console.log('Server disconnected — will stop scrcpy if not reconnected in 60s');
+    if (disconnectTimer) clearTimeout(disconnectTimer);
+    disconnectTimer = setTimeout(() => {
+      console.log('Permanent disconnect detected — stopping all scrcpy instances');
+      scrcpyService.stopAll();
+      disconnectTimer = null;
+    }, 60000);
+  });
+
+  serverConnection.on('connect', () => {
+    if (disconnectTimer) {
+      console.log('Reconnected — canceling scrcpy cleanup timer');
+      clearTimeout(disconnectTimer);
+      disconnectTimer = null;
+    }
+  });
+
   // Handle scrcpy start/stop requests from server
-  serverConnection.on('START_SCRCPY', async (data: { serial: string; requestId: string }) => {
+  serverConnection.on('START_SCRCPY', async (data: { serial: string; requestId: string; preferredCodec?: Codec }) => {
     try {
-      await scrcpyService.startScrcpy(data.serial);
-      serverConnection.notifyScrcpyReady(data.serial);
-      console.log(`Scrcpy started for ${data.serial}`);
+      const codec = await scrcpyService.startScrcpy(data.serial, data.preferredCodec || 'h264');
+      serverConnection.notifyScrcpyReady(data.serial, codec);
+      console.log(`Scrcpy started for ${data.serial} (codec: ${codec})`);
     } catch (error) {
       console.error(`Failed to start scrcpy for ${data.serial}:`, error);
     }

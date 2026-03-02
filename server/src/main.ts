@@ -24,7 +24,7 @@ async function bootstrap() {
   );
 
   app.setGlobalPrefix('api', {
-    exclude: ['auth/google', 'auth/google/callback', 'auth/microsoft', 'auth/microsoft/callback'],
+    exclude: ['auth/google', 'auth/google/callback', 'auth/microsoft', 'auth/microsoft/callback', 'auth/dev-login'],
   });
 
   const swaggerConfig = new DocumentBuilder()
@@ -38,7 +38,7 @@ async function bootstrap() {
 
   const port = configService.get<number>('PORT', 3000);
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
   console.log(`TestFarm Server running on http://localhost:${port}`);
   console.log(`Swagger docs: http://localhost:${port}/api/docs`);
 }

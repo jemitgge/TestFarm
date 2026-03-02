@@ -114,6 +114,26 @@ export default function LoginPage() {
             </a>
           </div>
 
+          {/* Dev login */}
+          <div className="mt-4 pt-4 border-t border-dashed border-gray-200 dark:border-gray-700">
+            <a
+              href="/auth/dev-login"
+              className="group flex items-center w-full px-5 py-3.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/30 hover:shadow-md transition-all duration-200 ease-out"
+            >
+              <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-800/50 transition-colors duration-200">
+                <svg className="w-5 h-5 text-amber-600 dark:text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11.42 15.17l-5.384-3.116A2 2 0 0 1 5 10.256V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4.256a2 2 0 0 1-1.036 1.798L12.58 15.17a1 1 0 0 1-1.16 0z" />
+                </svg>
+              </div>
+              <span className="flex-1 text-center text-sm font-semibold text-amber-700 dark:text-amber-300">
+                Dev Login (Admin)
+              </span>
+              <svg className="w-4 h-4 text-amber-400 dark:text-amber-600 group-hover:translate-x-0.5 transition-all duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 18l6-6-6-6" />
+              </svg>
+            </a>
+          </div>
+
           {/* Footer note */}
           <p className="mt-8 text-center text-xs text-gray-400 dark:text-gray-500 leading-relaxed">
             Sign in with your organization account to access

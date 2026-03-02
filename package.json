@@ -18,6 +18,7 @@
     "build:agent": "npm run build --workspace=agent",
     "build:shared": "npm run build --workspace=shared",
     "build": "npm run build:shared && npm run build:server && npm run build:client && npm run build:agent",
+    "package:agent": "npm run build:shared && npm run build:agent && node scripts/package-agent.js",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present"
   },

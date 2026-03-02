@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, Provider, Logger } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -13,6 +13,23 @@ import { OAuthLoginUseCase } from '../../application/usecases/auth/oauth-login.u
 import { ManageUserUseCase } from '../../application/usecases/auth/manage-user.usecase';
 import { AuthController } from '../../presentation/controllers/auth.controller';
 import { UserController } from '../../presentation/controllers/user.controller';
+
+const logger = new Logger('AuthModule');
+
+// Only register OAuth strategies when credentials are configured
+const oauthProviders: Provider[] = [];
+
+if (process.env.GOOGLE_CLIENT_ID) {
+  oauthProviders.push(GoogleStrategy);
+} else {
+  logger.warn('GOOGLE_CLIENT_ID not set — Google OAuth disabled');
+}
+
+if (process.env.MS_CLIENT_ID) {
+  oauthProviders.push(MicrosoftStrategy);
+} else {
+  logger.warn('MS_CLIENT_ID not set — Microsoft OAuth disabled');
+}
 
 @Module({
   imports: [
@@ -31,8 +48,7 @@ import { UserController } from '../../presentation/controllers/user.controller';
   providers: [
     { provide: USER_REPOSITORY, useClass: TypeormUserRepository },
     JwtStrategy,
-    GoogleStrategy,
-    MicrosoftStrategy,
+    ...oauthProviders,
     OAuthLoginUseCase,
     ManageUserUseCase,
   ],

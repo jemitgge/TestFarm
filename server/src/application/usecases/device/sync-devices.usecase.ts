@@ -47,13 +47,11 @@ export class SyncDevicesUseCase {
       }
     }
 
-    // Remove devices no longer connected
-    const removedSerials = existingDevices
-      .filter((d) => !reportedSerials.has(d.serial))
-      .map((d) => d.serial);
-
-    if (removedSerials.length > 0) {
-      await this.deviceRepository.removeByComputerIdAndSerials(computerId, removedSerials);
+    // Mark devices no longer reported as OFFLINE (instead of deleting, to preserve FK integrity)
+    const removedDevices = existingDevices.filter((d) => !reportedSerials.has(d.serial));
+    for (const d of removedDevices) {
+      d.markOffline();
+      devicesToSave.push(d);
     }
 
     return this.deviceRepository.saveMany(devicesToSave);

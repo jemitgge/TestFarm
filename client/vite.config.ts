@@ -11,18 +11,38 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    host: '0.0.0.0',
+    port: 3002,
+    allowedHosts: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        target: 'http://localhost:3001',
         changeOrigin: true,
       },
-      '/auth': {
-        target: 'http://localhost:3000',
+      '/auth/google': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/auth/microsoft': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/auth/dev-login': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/auth/me': {
+        target: 'http://localhost:3001',
         changeOrigin: true,
       },
       '/ws': {
-        target: 'ws://localhost:3000',
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+        ws: true,
+      },
+      '/socket.io': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
         ws: true,
       },
     },

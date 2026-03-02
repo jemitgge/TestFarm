@@ -38,7 +38,7 @@ export default function RemotePage() {
         </button>
       </div>
 
-      <div className="flex-1 bg-gray-900 rounded-lg overflow-hidden">
+      <div className="flex-1 min-h-0 bg-gray-900 rounded-lg overflow-hidden">
         <RemoteScreen
           sessionId={sessionId}
           deviceId={deviceId}

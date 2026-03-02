@@ -8,7 +8,7 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@testfarm/shared": "*",
+    "@testfarm/shared": "file:../shared",
     "socket.io-client": "^4.7.4",
     "ws": "^8.16.0"
   },

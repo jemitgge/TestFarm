@@ -22,6 +22,11 @@ export class TypeormComputerRepository implements IComputerRepository {
     return entity ? this.toDomain(entity) : null;
   }
 
+  async findByHostname(hostname: string): Promise<Computer | null> {
+    const entity = await this.repo.findOne({ where: { hostname } });
+    return entity ? this.toDomain(entity) : null;
+  }
+
   async findAll(): Promise<Computer[]> {
     const entities = await this.repo.find({ order: { createdAt: 'DESC' } });
     return entities.map((e) => this.toDomain(e));

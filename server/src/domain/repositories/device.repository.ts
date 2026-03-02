@@ -12,4 +12,6 @@ export interface IDeviceRepository {
   update(device: Device): Promise<Device>;
   remove(id: string): Promise<void>;
   removeByComputerIdAndSerials(computerId: string, serials: string[]): Promise<void>;
+  markAllOffline(): Promise<void>;
+  markOfflineByComputerId(computerId: string): Promise<void>;
 }

@@ -97,10 +97,13 @@ export interface ScrcpyReadyMessage {
   type: 'SCRCPY_READY';
   serial: string;
   wsPort: number;
+  codec?: 'h264' | 'png';
 }
 
 export interface ScrcpyFrameMessage {
   serial: string;
+  codec?: string;
+  frameType?: string;
 }
 
 export type AgentToServerMessage =
@@ -154,6 +157,12 @@ export interface InputEvent {
   pressure?: number;
   keyCode?: number;
   key?: string;
+  startX?: number;
+  startY?: number;
+  endX?: number;
+  endY?: number;
+  duration?: number;
+  deltaY?: number;
 }
 
 // --- API DTOs ---

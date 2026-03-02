@@ -1,9 +1,13 @@
-import { Controller, Get, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Inject, Req, Res, UseGuards, ForbiddenException } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Response } from 'express';
+import { SkipThrottle } from '@nestjs/throttler';
+import { USER_REPOSITORY, IUserRepository } from '../../domain/repositories/user.repository';
+import { User } from '../../domain/entities/user.entity';
+import { AuthProvider, UserRole } from '@testfarm/shared';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -11,6 +15,7 @@ export class AuthController {
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @Inject(USER_REPOSITORY) private readonly userRepo: IUserRepository,
   ) {}
 
   @Get('google')
@@ -41,6 +46,36 @@ export class AuthController {
     return this.handleOAuthCallback(req, res);
   }
 
+  /** Dev-only: auto-login as admin without OAuth */
+  @Get('dev-login')
+  @SkipThrottle()
+  @ApiOperation({ summary: '[DEV] Auto-login as admin' })
+  async devLogin(@Res() res: Response) {
+    if (this.configService.get('NODE_ENV') !== 'development') {
+      throw new ForbiddenException('Dev login is only available in development');
+    }
+
+    const email = 'admin@testfarm.dev';
+    let user = await this.userRepo.findByEmail(email);
+
+    if (!user) {
+      user = new User({
+        id: crypto.randomUUID(),
+        email,
+        name: 'Admin',
+        provider: AuthProvider.GOOGLE,
+        providerId: 'dev-admin',
+        role: UserRole.ADMIN,
+      });
+      user = await this.userRepo.save(user);
+    }
+
+    const payload = { sub: user.id, email: user.email, role: user.role };
+    const token = this.jwtService.sign(payload);
+    const clientUrl = this.configService.get('CLIENT_URL', 'http://localhost:3002');
+    res.redirect(`${clientUrl}/auth/callback?token=${token}`);
+  }
+
   @Get('me')
   @UseGuards(AuthGuard('jwt'))
   @ApiOperation({ summary: 'Get current user info' })
@@ -52,7 +87,7 @@ export class AuthController {
     const user = req.user;
     const payload = { sub: user.id, email: user.email, role: user.role };
     const token = this.jwtService.sign(payload);
-    const clientUrl = this.configService.get('CLIENT_URL', 'http://localhost:5173');
+    const clientUrl = this.configService.get('CLIENT_URL', 'http://localhost:3002');
     res.redirect(`${clientUrl}/auth/callback?token=${token}`);
   }
 }

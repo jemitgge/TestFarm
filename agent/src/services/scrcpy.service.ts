@@ -1,65 +1,97 @@
 import { ScreenCapture } from '../ws-scrcpy/screen-capture';
+import { H264Stream, H264FrameEvent } from '../ws-scrcpy/h264-stream';
 import { InputController, InputEvent } from '../ws-scrcpy/input-controller';
+
+export type Codec = 'h264' | 'png';
 
 interface ScrcpyInstance {
   serial: string;
-  capture: ScreenCapture;
+  stream: H264Stream | ScreenCapture;
   input: InputController;
+  codec: Codec;
 }
+
+type FrameHandler = (
+  serial: string,
+  codec: string,
+  frameType: string,
+  frame: Buffer,
+) => void;
 
 export class ScrcpyService {
   private readonly instances = new Map<string, ScrcpyInstance>();
-  private onFrame: ((serial: string, frame: Buffer) => void) | null = null;
+  private onFrame: FrameHandler | null = null;
 
   constructor(private readonly adbPath: string = 'adb') {}
 
   /** Register a callback for outgoing video frames */
-  setFrameHandler(handler: (serial: string, frame: Buffer) => void): void {
+  setFrameHandler(handler: FrameHandler): void {
     this.onFrame = handler;
   }
 
-  async startScrcpy(serial: string): Promise<void> {
-    if (this.instances.has(serial)) return;
+  /**
+   * Start screen streaming for a device.
+   * Tries H.264 (screenrecord) first; falls back to PNG (screencap) if unsupported.
+   * @returns the codec actually used
+   */
+  async startScrcpy(serial: string, preferredCodec: Codec = 'h264'): Promise<Codec> {
+    // If already running, stop first so the new client gets fresh config+key frames
+    if (this.instances.has(serial)) {
+      console.log(`[scrcpy:${serial}] Restarting for new client connection`);
+      this.stopScrcpy(serial);
+    }
 
-    console.log(`Starting screen capture for device ${serial}`);
-
-    const capture = new ScreenCapture({
-      serial,
-      adbPath: this.adbPath,
-      fps: 10,
-    });
-
+    console.log(`Starting screen capture for device ${serial} (preferred: ${preferredCodec})`);
     const input = new InputController(serial, this.adbPath);
 
-    capture.on('frame', (frame: Buffer) => {
-      this.onFrame?.(serial, frame);
-    });
+    if (preferredCodec === 'png') {
+      this.startPng(serial, input);
+      return 'png';
+    }
 
-    capture.on('error', (err: Error) => {
-      console.error(`[scrcpy:${serial}] Capture error:`, err.message);
-    });
+    // Try H.264 first
+    return new Promise<Codec>((resolve) => {
+      const h264 = new H264Stream(serial, this.adbPath);
+      let decided = false;
 
-    capture.on('stopped', () => {
-      console.log(`[scrcpy:${serial}] Capture stopped`);
-      this.instances.delete(serial);
-    });
+      const fallback = () => {
+        if (decided) return;
+        decided = true;
+        h264.stop();
+        console.log(`[scrcpy:${serial}] H.264 unavailable, falling back to PNG`);
+        this.startPng(serial, input);
+        resolve('png');
+      };
 
-    this.instances.set(serial, { serial, capture, input });
-    capture.start();
+      h264.on('frame', (ev: H264FrameEvent) => {
+        if (!decided) {
+          decided = true;
+          this.instances.set(serial, { serial, stream: h264, input, codec: 'h264' });
+          console.log(`[scrcpy:${serial}] H.264 streaming active`);
+          resolve('h264');
+        }
+        this.onFrame?.(serial, 'h264', ev.frameType, ev.data);
+      });
+
+      h264.on('unsupported', fallback);
+      h264.on('error', fallback);
+
+      // Timeout — if no frame within 5 s, fall back
+      setTimeout(() => { if (!decided) fallback(); }, 5000);
+
+      h264.start();
+    });
   }
 
   handleInput(serial: string, event: InputEvent): void {
-    const instance = this.instances.get(serial);
-    if (!instance) return;
-    instance.input.handleInput(event);
+    this.instances.get(serial)?.input.handleInput(event);
   }
 
   stopScrcpy(serial: string): void {
-    const instance = this.instances.get(serial);
-    if (!instance) return;
-
+    const inst = this.instances.get(serial);
+    if (!inst) return;
     console.log(`Stopping screen capture for device ${serial}`);
-    instance.capture.stop();
+    inst.stream.stop();
     this.instances.delete(serial);
   }
 
@@ -71,5 +103,25 @@ export class ScrcpyService {
 
   isRunning(serial: string): boolean {
     return this.instances.has(serial);
+  }
+
+  /* ── private ────────────────────────────────────── */
+
+  private startPng(serial: string, input: InputController): void {
+    const capture = new ScreenCapture({ serial, adbPath: this.adbPath, fps: 10 });
+
+    capture.on('frame', (frame: Buffer) => {
+      this.onFrame?.(serial, 'png', 'full', frame);
+    });
+    capture.on('error', (err: Error) => {
+      console.error(`[scrcpy:${serial}] Capture error:`, err.message);
+    });
+    capture.on('stopped', () => {
+      console.log(`[scrcpy:${serial}] Capture stopped`);
+      this.instances.delete(serial);
+    });
+
+    this.instances.set(serial, { serial, stream: capture, input, codec: 'png' });
+    capture.start();
   }
 }
