@@ -14,10 +14,10 @@ export class SessionOrmEntity {
   @Column({ name: 'device_id' })
   deviceId: string;
 
-  @CreateDateColumn({ name: 'started_at' })
+  @CreateDateColumn({ name: 'started_at', type: 'timestamptz' })
   startedAt: Date;
 
-  @Column({ name: 'ended_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'ended_at', type: 'timestamptz', nullable: true })
   endedAt: Date;
 
   @Column({ length: 20, default: SessionStatus.ACTIVE })

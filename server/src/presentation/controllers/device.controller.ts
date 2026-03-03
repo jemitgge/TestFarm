@@ -10,6 +10,9 @@ import { GetDeviceDetailUseCase } from '../../application/usecases/device/get-de
 import { UpdateDeviceMetadataUseCase } from '../../application/usecases/device/update-device-metadata.usecase';
 import { ConnectDeviceUseCase } from '../../application/usecases/device/connect-device.usecase';
 import { DisconnectDeviceUseCase } from '../../application/usecases/device/disconnect-device.usecase';
+import { ReserveDeviceUseCase } from '../../application/usecases/device/reserve-device.usecase';
+import { CancelReservationUseCase } from '../../application/usecases/device/cancel-reservation.usecase';
+import { NotificationGateway } from '../../infrastructure/websocket/notification.gateway';
 import { User } from '../../domain/entities/user.entity';
 
 @ApiTags('devices')
@@ -23,6 +26,9 @@ export class DeviceController {
     private readonly updateDeviceMetadata: UpdateDeviceMetadataUseCase,
     private readonly connectDevice: ConnectDeviceUseCase,
     private readonly disconnectDevice: DisconnectDeviceUseCase,
+    private readonly reserveDevice: ReserveDeviceUseCase,
+    private readonly cancelReservation: CancelReservationUseCase,
+    private readonly notificationGateway: NotificationGateway,
   ) {}
 
   @Get()
@@ -63,6 +69,33 @@ export class DeviceController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Disconnect from a device' })
   async disconnect(@Param('sessionId') sessionId: string) {
-    await this.disconnectDevice.execute(sessionId);
+    const result = await this.disconnectDevice.execute(sessionId);
+    if (result) {
+      for (const userId of result.notifiedUserIds) {
+        this.notificationGateway.notifyDeviceAvailable(userId, {
+          deviceId: result.deviceId,
+          deviceName: result.deviceName,
+        });
+      }
+    }
+  }
+
+  @Post(':id/reserve')
+  @Roles(UserRole.ADMIN, UserRole.TESTER)
+  @ApiOperation({ summary: 'Reserve a device (waitlist) — get notified when available' })
+  async reserve(@Param('id') id: string, @CurrentUser() user: User) {
+    const reservation = await this.reserveDevice.execute(id, user);
+    return { data: reservation };
+  }
+
+  @Post('reservations/:reservationId/cancel')
+  @Roles(UserRole.ADMIN, UserRole.TESTER)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Cancel a device reservation' })
+  async cancelReserve(
+    @Param('reservationId') reservationId: string,
+    @CurrentUser() user: User,
+  ) {
+    await this.cancelReservation.execute(reservationId, user);
   }
 }

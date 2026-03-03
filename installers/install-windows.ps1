@@ -58,17 +58,27 @@ $ADB_DIR = Join-Path $SCRIPT_DIR "platform-tools"
 # ============================================================
 # Priority: agent-config.json > NAS env var > interactive prompt
 $configFile = Join-Path $SCRIPT_DIR "agent-config.json"
+$ALREADY_REGISTERED = $false
 if (Test-Path $configFile) {
     $existingConfig = Get-Content $configFile -Raw | ConvertFrom-Json
     if ($existingConfig.serverUrl) { $SERVER_URL = $existingConfig.serverUrl }
     if ($existingConfig.registrationToken) { $REG_TOKEN = $existingConfig.registrationToken }
-    elseif ($existingConfig.agentKey) { $REG_TOKEN = $existingConfig.agentKey }
-    if ($SERVER_URL -and $REG_TOKEN) {
+    # Check if already registered (has real agentKey + computerId)
+    if ($existingConfig.agentKey -and $existingConfig.computerId) {
+        $ALREADY_REGISTERED = $true
+        $AGENT_KEY = $existingConfig.agentKey
+        $COMPUTER_ID = $existingConfig.computerId
+        Log "Config loaded (already registered: $COMPUTER_ID)"
+    } elseif (-not $REG_TOKEN -and $existingConfig.agentKey) {
+        # agentKey field used as registration token (first-time setup)
+        $REG_TOKEN = $existingConfig.agentKey
+    }
+    if ($SERVER_URL -and ($REG_TOKEN -or $ALREADY_REGISTERED)) {
         Log "Config loaded from agent-config.json"
     }
 }
 
-if (-not $SERVER_URL -or -not $REG_TOKEN) {
+if (-not $SERVER_URL -or (-not $REG_TOKEN -and -not $ALREADY_REGISTERED)) {
     $NAS_CONFIG_URL = $env:TESTFARM_NAS_CONFIG_URL
 
     if ($NAS_CONFIG_URL) {
@@ -95,7 +105,7 @@ if (-not $SERVER_URL -or -not $REG_TOKEN) {
     }
 }
 
-if (-not $SERVER_URL -or -not $REG_TOKEN) {
+if (-not $SERVER_URL -or (-not $REG_TOKEN -and -not $ALREADY_REGISTERED)) {
     Err "Server URL and Registration Token are required."
 }
 
@@ -223,7 +233,7 @@ if ($adbCmd) {
 # ============================================================
 Log "Installing npm dependencies..."
 Push-Location $AGENT_DIR
-$npmOutput = cmd /c "npm install --omit=dev 2>&1"
+$npmOutput = cmd /c "npm install --omit=dev --install-links 2>&1"
 if ($LASTEXITCODE -ne 0) {
     Write-Host $npmOutput
     Err "npm install failed"
@@ -232,64 +242,69 @@ Pop-Location
 Log "Dependencies installed"
 
 # ============================================================
-# Step 6: Register with server
+# Step 6: Register with server (skip if already registered)
 # ============================================================
-Log "Registering agent with server..."
+if ($ALREADY_REGISTERED) {
+    Log "Already registered (Computer ID: $COMPUTER_ID) — skipping registration"
+} else {
+    Log "Registering agent with server..."
 
-$hostname = $env:COMPUTERNAME
-$os = "windows"
-$osVersion = (Get-CimInstance Win32_OperatingSystem).Caption
-$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
-    $_.InterfaceAlias -notlike "*Loopback*" -and
-    $_.PrefixOrigin -ne "WellKnown" -and
-    $_.IPAddress -ne "127.0.0.1"
-} | Select-Object -First 1).IPAddress
+    $hostname = $env:COMPUTERNAME
+    $os = "windows"
+    $osVersion = (Get-CimInstance Win32_OperatingSystem).Caption
+    $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+        $_.InterfaceAlias -notlike "*Loopback*" -and
+        $_.PrefixOrigin -ne "WellKnown" -and
+        $_.IPAddress -ne "127.0.0.1"
+    } | Select-Object -First 1).IPAddress
 
-$body = @{
-    hostname  = $hostname
-    os        = $os
-    osVersion = $osVersion
-    ip        = if ($ip) { $ip } else { "unknown" }
-} | ConvertTo-Json
+    $body = @{
+        hostname  = $hostname
+        os        = $os
+        osVersion = $osVersion
+        ip        = if ($ip) { $ip } else { "unknown" }
+    } | ConvertTo-Json
 
-try {
-    $response = Invoke-RestMethod -Uri "$SERVER_URL/api/agents/register" `
-        -Method Post `
-        -ContentType "application/json" `
-        -Headers @{ "x-registration-token" = $REG_TOKEN } `
-        -Body $body
-} catch {
-    $errMsg = $_.Exception.Message
-    if ($_.Exception.Response) {
-        try {
-            $reader = [System.IO.StreamReader]::new($_.Exception.Response.GetResponseStream())
-            $errBody = $reader.ReadToEnd()
-            $reader.Close()
-            $errMsg = "$errMsg - $errBody"
-        } catch {}
+    try {
+        $response = Invoke-RestMethod -Uri "$SERVER_URL/api/agents/register" `
+            -Method Post `
+            -ContentType "application/json" `
+            -Headers @{ "x-registration-token" = $REG_TOKEN } `
+            -Body $body
+    } catch {
+        $errMsg = $_.Exception.Message
+        if ($_.Exception.Response) {
+            try {
+                $reader = [System.IO.StreamReader]::new($_.Exception.Response.GetResponseStream())
+                $errBody = $reader.ReadToEnd()
+                $reader.Close()
+                $errMsg = "$errMsg - $errBody"
+            } catch {}
+        }
+        Err "Failed to register with server: $errMsg"
     }
-    Err "Failed to register with server: $errMsg"
+
+    $COMPUTER_ID = $response.data.computerId
+    $AGENT_KEY = $response.data.agentKey
+    Log "Registered! Computer ID: $COMPUTER_ID"
 }
 
-$COMPUTER_ID = $response.data.computerId
-$AGENT_KEY = $response.data.agentKey
-
-# Always derive WS URL from user-provided SERVER_URL (not from server response)
+# Always derive WS URL from user-provided SERVER_URL
 $WS_URL = ($SERVER_URL -replace "^http", "ws") + "/ws/agent"
-
-Log "Registered! Computer ID: $COMPUTER_ID"
 
 # ============================================================
 # Step 7: Save agent config
 # ============================================================
-$config = @{
+$configObj = @{
     serverUrl      = $SERVER_URL
     agentKey       = $AGENT_KEY
     computerId     = $COMPUTER_ID
     adbPath        = "adb"
     scrcpyPort     = 8886
     pollIntervalMs = 5000
-} | ConvertTo-Json -Depth 3
+}
+if ($REG_TOKEN) { $configObj.registrationToken = $REG_TOKEN }
+$config = $configObj | ConvertTo-Json -Depth 3
 
 [System.IO.File]::WriteAllText((Join-Path $CONFIG_DIR "agent-config.json"), $config)
 Log "Config saved to $CONFIG_DIR\agent-config.json"

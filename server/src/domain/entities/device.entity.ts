@@ -10,6 +10,7 @@ export class Device {
   status: DeviceStatus;
   screenResolution?: string;
   batteryLevel?: number;
+  ramSize?: string;
   nickname?: string;
   team?: string;
   notes?: string;
@@ -26,6 +27,7 @@ export class Device {
     status?: DeviceStatus;
     screenResolution?: string;
     batteryLevel?: number;
+    ramSize?: string;
     nickname?: string;
     team?: string;
     notes?: string;
@@ -41,6 +43,7 @@ export class Device {
     this.status = props.status ?? DeviceStatus.OFFLINE;
     this.screenResolution = props.screenResolution;
     this.batteryLevel = props.batteryLevel;
+    this.ramSize = props.ramSize;
     this.nickname = props.nickname;
     this.team = props.team;
     this.notes = props.notes;

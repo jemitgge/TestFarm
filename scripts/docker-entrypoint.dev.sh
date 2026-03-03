@@ -15,11 +15,9 @@ if ! command -v node &> /dev/null; then
   echo "Node.js $(node --version) installed"
 fi
 
-# Install dependencies if needed
-if [ ! -d "node_modules/@nestjs" ]; then
-  echo "Installing dependencies..."
-  npm install
-fi
+# Install dependencies (fast if already up-to-date)
+echo "Installing dependencies..."
+npm install
 
 # Build shared package
 echo "Building shared package..."

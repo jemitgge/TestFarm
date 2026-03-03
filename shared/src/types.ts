@@ -4,6 +4,7 @@ import {
   UserRole,
   AuthProvider,
   SessionStatus,
+  ReservationStatus,
 } from './enums';
 
 // --- Domain Types ---
@@ -43,9 +44,12 @@ export interface Device {
   status: DeviceStatus;
   screenResolution?: string;
   batteryLevel?: number;
+  ramSize?: string;
   nickname?: string;
   team?: string;
   notes?: string;
+  currentUser?: { id: string; name: string };
+  reservationCount?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -69,6 +73,15 @@ export interface SessionWithUser extends Session {
 export interface DeviceDetail extends Device {
   computer?: Computer;
   recentSessions: SessionWithUser[];
+}
+
+export interface Reservation {
+  id: string;
+  userId: string;
+  deviceId: string;
+  status: ReservationStatus;
+  createdAt: Date;
+  notifiedAt?: Date;
 }
 
 // --- Action Sequence ---
@@ -100,6 +113,7 @@ export interface DeviceInfo {
   osVersion: string;
   screenResolution?: string;
   batteryLevel?: number;
+  ramSize?: string;
   status: DeviceStatus;
 }
 

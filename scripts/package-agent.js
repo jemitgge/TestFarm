@@ -72,7 +72,13 @@ console.log('  -> Copied shared/dist as local package');
 const agentConfig = path.join(ROOT, 'agent', 'src', 'config.ts');
 // Already compiled in dist, skip source
 
-// 4. Create standalone package.json
+// 4. Pre-place shared into node_modules (avoids symlink issues on Windows)
+const nmShared = path.join(OUT, 'node_modules', '@testfarm', 'shared');
+copyDir(sharedOut, nmShared);
+fs.copyFileSync(path.join(sharedOut, 'package.json'), path.join(nmShared, 'package.json'));
+console.log('  -> Pre-placed @testfarm/shared in node_modules');
+
+// 5. Create standalone package.json
 const agentPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'agent', 'package.json'), 'utf-8'));
 const standalonePkg = {
   name: 'testfarm-agent',
@@ -88,14 +94,14 @@ const standalonePkg = {
 
 // Copy runtime dependencies (not devDeps, not workspace refs)
 for (const [dep, ver] of Object.entries(agentPkg.dependencies || {})) {
-  if (dep === '@testfarm/shared') continue; // handled via file: ref
+  if (dep === '@testfarm/shared') continue; // handled via file: ref above
   standalonePkg.dependencies[dep] = ver;
 }
 
 fs.writeFileSync(path.join(OUT, 'package.json'), JSON.stringify(standalonePkg, null, 2));
 console.log('  -> Created standalone package.json');
 
-// 5. Create sample config file
+// 6. Create sample config file
 const sampleConfig = {
   serverUrl: 'http://SERVER_IP:3001',
   registrationToken: 'YOUR_REGISTRATION_TOKEN',
@@ -103,7 +109,7 @@ const sampleConfig = {
 fs.writeFileSync(path.join(OUT, 'agent-config.json.example'), JSON.stringify(sampleConfig, null, 2));
 console.log('  -> Created agent-config.json.example');
 
-// 6. Copy installer scripts
+// 7. Copy installer scripts
 const installersDir = path.join(ROOT, 'installers');
 if (fs.existsSync(path.join(installersDir, 'install-windows.ps1'))) {
   fs.copyFileSync(

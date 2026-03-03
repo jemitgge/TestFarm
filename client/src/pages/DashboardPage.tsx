@@ -328,7 +328,14 @@ function DeviceRow({ device }: { device: Device }) {
         </p>
       </div>
 
-      <DeviceStatusBadge status={device.status} />
+      <div className="flex items-center gap-2">
+        <DeviceStatusBadge status={device.status} />
+        {device.currentUser && (
+          <span className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[100px]">
+            {device.currentUser.name}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -411,7 +418,7 @@ export default function DashboardPage() {
     totalComputers: computers.length,
     connectedComputers: computers.filter((c) => c.status === ComputerStatus.CONNECTED).length,
     totalDevices: devices.length,
-    onlineDevices: devices.filter((d) => d.status === DeviceStatus.ONLINE).length,
+    onlineDevices: devices.filter((d) => d.status === DeviceStatus.ONLINE || d.status === DeviceStatus.IN_USE).length,
     inUseDevices: devices.filter((d) => d.status === DeviceStatus.IN_USE).length,
   };
 

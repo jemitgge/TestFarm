@@ -76,8 +76,9 @@ export class ScrcpyService {
       h264.on('unsupported', fallback);
       h264.on('error', fallback);
 
-      // Timeout — if no frame within 5 s, fall back
-      setTimeout(() => { if (!decided) fallback(); }, 5000);
+      // Timeout — if no frame within 10 s, fall back
+      // Some devices need extra time for hardware encoder warm-up
+      setTimeout(() => { if (!decided) fallback(); }, 10_000);
 
       h264.start();
     });

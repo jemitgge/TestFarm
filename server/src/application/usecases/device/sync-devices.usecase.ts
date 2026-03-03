@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
-import { DeviceInfo } from '@testfarm/shared';
+import { DeviceInfo, DeviceStatus } from '@testfarm/shared';
 import { Device } from '../../../domain/entities/device.entity';
 import { DEVICE_REPOSITORY, IDeviceRepository } from '../../../domain/repositories/device.repository';
 
@@ -27,7 +27,12 @@ export class SyncDevicesUseCase {
         existing.osVersion = reported.osVersion;
         existing.screenResolution = reported.screenResolution;
         existing.batteryLevel = reported.batteryLevel;
-        existing.status = reported.status;
+        existing.ramSize = reported.ramSize;
+        // Preserve IN_USE when agent reports ONLINE (agent doesn't know app-level session state)
+        // If agent reports OFFLINE/ERROR, hardware is gone — override any app state
+        if (!(existing.status === DeviceStatus.IN_USE && reported.status === DeviceStatus.ONLINE)) {
+          existing.status = reported.status;
+        }
         existing.updatedAt = new Date();
         devicesToSave.push(existing);
       } else {
@@ -42,6 +47,7 @@ export class SyncDevicesUseCase {
             status: reported.status,
             screenResolution: reported.screenResolution,
             batteryLevel: reported.batteryLevel,
+            ramSize: reported.ramSize,
           }),
         );
       }

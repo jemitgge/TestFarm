@@ -27,7 +27,7 @@ export class ActionSequenceOrmEntity {
   @Column({ name: 'action_count', type: 'int' })
   actionCount: number;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
   @ManyToOne(() => UserOrmEntity)

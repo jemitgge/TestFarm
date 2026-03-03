@@ -25,13 +25,13 @@ export class ComputerOrmEntity {
   @Column({ length: 20, default: ComputerStatus.DISCONNECTED })
   status: ComputerStatus;
 
-  @Column({ name: 'last_seen_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'last_seen_at', type: 'timestamptz', nullable: true })
   lastSeenAt: Date;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 
   @OneToMany(() => DeviceOrmEntity, (device) => device.computer)

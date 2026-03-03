@@ -7,7 +7,7 @@ import {
   OnGatewayConnection,
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
-import { Logger, Inject, forwardRef } from '@nestjs/common';
+import { Logger, Inject, forwardRef, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { Server, Socket } from 'socket.io';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -16,6 +16,8 @@ import { SESSION_REPOSITORY, ISessionRepository } from '../../domain/repositorie
 import { ACTION_SEQUENCE_REPOSITORY, IActionSequenceRepository } from '../../domain/repositories/action-sequence.repository';
 import { ApkInstallResultMessage } from '@testfarm/shared';
 import { AgentGateway } from './agent.gateway';
+import { NotificationGateway } from './notification.gateway';
+import { NotifyWaitlistUseCase } from '../../application/usecases/device/notify-waitlist.usecase';
 
 interface ScrcpySession {
   clientSocketId: string;
@@ -28,7 +30,7 @@ interface ScrcpySession {
 
 @SkipThrottle()
 @WebSocketGateway({ namespace: '/ws/scrcpy', cors: { origin: '*' }, maxHttpBufferSize: 200e6 })
-export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy {
   @WebSocketServer()
   server: Server;
 
@@ -37,6 +39,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   private readonly activeSessions = new Map<string, ScrcpySession>();
   // Map: clientSocketId → Socket (direct reference)
   private readonly clientSockets = new Map<string, Socket>();
+  private flushTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     @Inject(DEVICE_REPOSITORY)
@@ -47,7 +50,35 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     private readonly actionSequenceRepository: IActionSequenceRepository,
     @Inject(forwardRef(() => AgentGateway))
     private readonly agentGateway: AgentGateway,
+    private readonly notificationGateway: NotificationGateway,
+    private readonly notifyWaitlist: NotifyWaitlistUseCase,
   ) {}
+
+  onModuleInit() {
+    // Flush input counts to DB every 30 seconds
+    this.flushTimer = setInterval(() => this.flushInputCounts(), 30_000);
+  }
+
+  onModuleDestroy() {
+    if (this.flushTimer) clearInterval(this.flushTimer);
+  }
+
+  private async flushInputCounts() {
+    for (const [, session] of this.activeSessions) {
+      const totalInputs = Object.values(session.inputCounts).reduce((a, b) => a + b, 0);
+      if (totalInputs === 0) continue;
+      try {
+        const dbSession = await this.sessionRepository.findById(session.sessionId);
+        if (dbSession?.isActive()) {
+          dbSession.inputCount = totalInputs;
+          dbSession.actionSummary = JSON.stringify(session.inputCounts);
+          await this.sessionRepository.update(dbSession);
+        }
+      } catch (err) {
+        this.logger.error(`Failed to flush input count for session ${session.sessionId}: ${err}`);
+      }
+    }
+  }
 
   handleConnection(client: Socket) {
     this.clientSockets.set(client.id, client);
@@ -99,11 +130,21 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
           await this.sessionRepository.update(dbSession);
         }
 
-        // Mark device as online again
+        // Mark device as online again + notify waitlist
         const device = await this.deviceRepository.findByComputerIdAndSerial(session.computerId, session.deviceSerial);
         if (device) {
           device.markOnline();
           await this.deviceRepository.update(device);
+
+          // Notify users waiting for this device
+          const notified = await this.notifyWaitlist.execute(device.id);
+          const deviceName = device.nickname || device.model || device.serial;
+          for (const reservation of notified) {
+            this.notificationGateway.notifyDeviceAvailable(reservation.userId, {
+              deviceId: device.id,
+              deviceName,
+            });
+          }
         }
       } catch (err) {
         this.logger.error(`Error during scrcpy disconnect cleanup: ${err}`);

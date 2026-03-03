@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store/auth.store';
 import { useThemeStore } from '../../store/theme.store';
+import { useNotifications } from '../../hooks/useNotifications';
 
 const navItems = [
   {
@@ -129,6 +130,9 @@ export default function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
+
+  // Listen for device availability notifications (reservation waitlist)
+  useNotifications();
 
   // Close mobile sidebar on route change
   useEffect(() => {

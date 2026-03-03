@@ -25,3 +25,9 @@ export enum SessionStatus {
   ACTIVE = 'active',
   ENDED = 'ended',
 }
+
+export enum ReservationStatus {
+  WAITING = 'waiting',
+  NOTIFIED = 'notified',
+  CANCELLED = 'cancelled',
+}

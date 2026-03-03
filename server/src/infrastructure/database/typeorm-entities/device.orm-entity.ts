@@ -32,6 +32,9 @@ export class DeviceOrmEntity {
   @Column({ name: 'battery_level', type: 'int', nullable: true })
   batteryLevel: number;
 
+  @Column({ name: 'ram_size', length: 20, nullable: true })
+  ramSize: string;
+
   @Column({ length: 255, nullable: true })
   nickname: string;
 
@@ -41,10 +44,10 @@ export class DeviceOrmEntity {
   @Column({ type: 'text', nullable: true })
   notes: string;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 
   @ManyToOne(() => ComputerOrmEntity, (computer) => computer.devices, { onDelete: 'CASCADE' })

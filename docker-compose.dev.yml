@@ -43,10 +43,8 @@ services:
           apt-get clean && rm -rf /var/lib/apt/lists/*;
           echo \"Node.js $$(node --version) installed\";
         fi;
-        if [ ! -d node_modules/@nestjs ]; then
-          echo 'Installing dependencies...';
-          npm install;
-        fi;
+        echo 'Installing dependencies...';
+        npm install;
         echo 'Building shared...';
         npm run build:shared;
         echo 'Starting dev servers...';

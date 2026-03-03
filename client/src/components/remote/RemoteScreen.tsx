@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import JMuxer from 'jmuxer';
 import { useWebSocket } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import type { InputEvent, RecordedAction } from '@testfarm/shared';
@@ -19,8 +20,65 @@ interface Ripple {
 
 let rippleId = 0;
 
-// Check WebCodecs support
+// Check H264 decoding support
 const hasWebCodecs = typeof VideoDecoder !== 'undefined';
+// JMuxer (MSE-based) works without secure context, so H264 is available even over HTTP
+const canDecodeH264 = hasWebCodecs || typeof MediaSource !== 'undefined';
+
+/** Convert AVCDecoderConfigurationRecord (AVCC) to Annex-B SPS/PPS */
+function avccConfigToAnnexB(data: ArrayBuffer): Uint8Array {
+  const view = new DataView(data);
+  const parts: Uint8Array[] = [];
+  const startCode = new Uint8Array([0, 0, 0, 1]);
+  let offset = 5; // skip version, profile, compat, level, lengthSizeMinusOne
+
+  const numSPS = view.getUint8(offset) & 0x1f;
+  offset += 1;
+  for (let i = 0; i < numSPS; i++) {
+    const len = view.getUint16(offset);
+    offset += 2;
+    parts.push(startCode, new Uint8Array(data, offset, len));
+    offset += len;
+  }
+
+  const numPPS = view.getUint8(offset);
+  offset += 1;
+  for (let i = 0; i < numPPS; i++) {
+    const len = view.getUint16(offset);
+    offset += 2;
+    parts.push(startCode, new Uint8Array(data, offset, len));
+    offset += len;
+  }
+
+  const totalLen = parts.reduce((sum, p) => sum + p.length, 0);
+  const result = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const part of parts) { result.set(part, pos); pos += part.length; }
+  return result;
+}
+
+/** Convert AVCC video frame (4-byte length prefix) to Annex-B */
+function avccFrameToAnnexB(data: ArrayBuffer): Uint8Array {
+  const view = new DataView(data);
+  const parts: Uint8Array[] = [];
+  const startCode = new Uint8Array([0, 0, 0, 1]);
+  let offset = 0;
+  while (offset + 4 <= data.byteLength) {
+    const nalLen = view.getUint32(offset);
+    offset += 4;
+    if (nalLen > 0 && offset + nalLen <= data.byteLength) {
+      parts.push(startCode, new Uint8Array(data, offset, nalLen));
+      offset += nalLen;
+    } else {
+      break;
+    }
+  }
+  const totalLen = parts.reduce((sum, p) => sum + p.length, 0);
+  const result = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const part of parts) { result.set(part, pos); pos += part.length; }
+  return result;
+}
 
 export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: RemoteScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -29,15 +87,27 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
   const [errorMessage, setErrorMessage] = useState('');
   const [ripples, setRipples] = useState<Ripple[]>([]);
   const codecRef = useRef<string>('png');
+  const [activeCodec, setActiveCodec] = useState<string>('png');
   const decoderRef = useRef<VideoDecoder | null>(null);
   const frameCountRef = useRef(0);
+  const jmuxerRef = useRef<JMuxer | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const drawLoopRef = useRef<number | null>(null);
   const { socket, isConnected, emit, on } = useWebSocket({ namespace: '/ws/scrcpy' });
 
-  // Cleanup decoder on unmount
+  // Cleanup decoders on unmount
   useEffect(() => {
     return () => {
       if (decoderRef.current && decoderRef.current.state !== 'closed') {
         decoderRef.current.close();
+      }
+      if (jmuxerRef.current) {
+        jmuxerRef.current.destroy();
+        jmuxerRef.current = null;
+      }
+      if (drawLoopRef.current) {
+        cancelAnimationFrame(drawLoopRef.current);
+        drawLoopRef.current = null;
       }
     };
   }, []);
@@ -46,15 +116,17 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
   useEffect(() => {
     if (!isConnected) return;
 
-    const preferredCodec = hasWebCodecs ? 'h264' : 'png';
-    console.log(`[RemoteScreen] WebCodecs: ${hasWebCodecs}, preferredCodec: ${preferredCodec}, sessionId: ${sessionId}`);
+    const preferredCodec = canDecodeH264 ? 'h264' : 'png';
+    console.log(`[RemoteScreen] WebCodecs: ${hasWebCodecs}, MSE: ${typeof MediaSource !== 'undefined'}, preferredCodec: ${preferredCodec}`);
     emit('scrcpy:start', { sessionId, deviceId, preferredCodec });
     setConnectionState('waiting');
 
     const unsubReady = on<{ codec?: string }>('scrcpy:ready', (data) => {
-      codecRef.current = data?.codec || 'png';
+      const codec = data?.codec || 'png';
+      codecRef.current = codec;
+      setActiveCodec(codec);
       setConnectionState('streaming');
-      console.log(`[RemoteScreen] Streaming started (codec: ${codecRef.current})`);
+      console.log(`[RemoteScreen] Streaming started (codec: ${codec})`);
     });
 
     const unsubError = on('scrcpy:error', (data: { message: string }) => {
@@ -91,11 +163,17 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       // Switch to streaming as soon as first frame arrives
       // (scrcpy:ready event may arrive late or not at all)
       if (clientFrameCount === 1) {
-        codecRef.current = meta?.codec || 'png';
+        const codec = meta?.codec || 'png';
+        codecRef.current = codec;
+        setActiveCodec(codec);
         setConnectionState('streaming');
       }
       if (meta?.codec === 'h264') {
-        handleH264Frame(meta.frameType || '', data);
+        if (hasWebCodecs) {
+          handleH264Frame(meta.frameType || '', data);
+        } else {
+          handleH264Fallback(meta.frameType || '', data);
+        }
       } else {
         renderPngFrame(data);
       }
@@ -196,6 +274,77 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
     img.src = url;
   }, []);
 
+  // H264 fallback decoder using JMuxer (MSE-based, works over HTTP)
+  const handleH264Fallback = useCallback((frameType: string, data: ArrayBuffer) => {
+    const canvas = canvasRef.current;
+    const video = videoRef.current;
+    if (!canvas || !video) return;
+
+    if (frameType === 'config') {
+      // Destroy previous instance
+      if (jmuxerRef.current) {
+        jmuxerRef.current.destroy();
+        jmuxerRef.current = null;
+      }
+      if (drawLoopRef.current) {
+        cancelAnimationFrame(drawLoopRef.current);
+        drawLoopRef.current = null;
+      }
+
+      try {
+        jmuxerRef.current = new JMuxer({
+          node: video,
+          mode: 'video',
+          flushingTime: 0,
+          maxDelay: 0,
+          clearBuffer: true,
+          fps: 30,
+          debug: false,
+          onError: (e) => console.error('[RemoteScreen] JMuxer error:', e),
+        });
+
+        // Feed SPS/PPS as Annex-B
+        const annexB = avccConfigToAnnexB(data);
+        jmuxerRef.current.feed({ video: annexB });
+        console.log('[RemoteScreen] JMuxer configured (MSE fallback)');
+
+        // Draw video→canvas. requestVideoFrameCallback fires only on new video frames (less overhead than rAF)
+        const ctx = canvas.getContext('2d');
+        const draw = () => {
+          if (video.videoWidth > 0 && video.videoHeight > 0) {
+            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+              canvas.width = video.videoWidth;
+              canvas.height = video.videoHeight;
+            }
+            ctx?.drawImage(video, 0, 0);
+          }
+          if ('requestVideoFrameCallback' in video) {
+            (video as any).requestVideoFrameCallback(draw);
+          } else {
+            drawLoopRef.current = requestAnimationFrame(draw);
+          }
+        };
+        if ('requestVideoFrameCallback' in video) {
+          (video as any).requestVideoFrameCallback(draw);
+        } else {
+          drawLoopRef.current = requestAnimationFrame(draw);
+        }
+      } catch (e) {
+        console.error('[RemoteScreen] JMuxer init failed:', e);
+      }
+      return;
+    }
+
+    if (!jmuxerRef.current) return;
+
+    try {
+      const annexB = avccFrameToAnnexB(data);
+      jmuxerRef.current.feed({ video: annexB });
+    } catch (e) {
+      console.error('[RemoteScreen] JMuxer feed error:', e);
+    }
+  }, []);
+
   // ---- Action Recording (refs declared early so emitInput is available to handlers) ----
   const actionRecordRef = useRef<{ startTime: number; actions: RecordedAction[] } | null>(null);
 
@@ -238,8 +387,8 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       }, 500);
     }
 
-    // During drag, skip touch_move to avoid noise
-    if (type === 'move' && dragStartRef.current) return;
+    // touch_move is not needed: taps use touch_down coords, swipes detect start/end
+    if (type === 'move') return;
 
     if (type === 'up' && dragStartRef.current) {
       const start = dragStartRef.current;
@@ -509,6 +658,9 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
 
   return (
     <div ref={containerRef} className="flex flex-col items-center h-full">
+      {/* Hidden video element for JMuxer fallback (MSE H264 decoding over HTTP) */}
+      <video ref={videoRef} style={{ display: 'none' }} muted autoPlay playsInline />
+
       {connectionState === 'connecting' && (
         <div className="flex-1 flex items-center justify-center">
           <div className="text-center">
@@ -561,6 +713,16 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
             onPointerMove={(e) => handlePointerEvent(e, 'move')}
             onPointerUp={(e) => handlePointerEvent(e, 'up')}
           />
+          {/* Codec indicator */}
+          {connectionState === 'streaming' && (
+            <span className={`absolute top-2 right-2 px-2 py-0.5 rounded text-xs font-mono font-medium pointer-events-none ${
+              activeCodec === 'h264'
+                ? 'bg-emerald-600/80 text-white'
+                : 'bg-yellow-500/80 text-black'
+            }`}>
+              {activeCodec.toUpperCase()}
+            </span>
+          )}
           {/* Touch ripple overlay */}
           {ripples.map((r) => (
             <span

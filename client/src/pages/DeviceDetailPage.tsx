@@ -317,6 +317,8 @@ function InfoRow({ label, children }: { label: string; children: React.ReactNode
 interface DeviceDetailResponse {
   device: Device;
   computerName: string;
+  currentUser?: { id: string; name: string };
+  reservationCount: number;
   recentSessions: SessionWithUser[];
 }
 
@@ -331,9 +333,12 @@ export default function DeviceDetailPage() {
 
   const [device, setDevice] = useState<Device | null>(null);
   const [computerName, setComputerName] = useState('');
+  const [currentUser, setCurrentUser] = useState<{ id: string; name: string } | undefined>();
+  const [reservationCount, setReservationCount] = useState(0);
   const [sessions, setSessions] = useState<SessionWithUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [reserving, setReserving] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!id) return;
@@ -341,6 +346,8 @@ export default function DeviceDetailPage() {
       const res = await api.get<{ data: DeviceDetailResponse }>(`/devices/${id}`);
       setDevice(res.data.device);
       setComputerName(res.data.computerName);
+      setCurrentUser(res.data.currentUser);
+      setReservationCount(res.data.reservationCount ?? 0);
       setSessions(res.data.recentSessions);
     } catch {
       navigate('/devices');
@@ -376,6 +383,21 @@ export default function DeviceDetailPage() {
     }
   }, [id, device, toast]);
 
+  const handleReserve = useCallback(async () => {
+    if (!id) return;
+    setReserving(true);
+    try {
+      await api.post(`/devices/${id}/reserve`);
+      toast.success('You will be notified when this device becomes available');
+      fetchData();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to reserve';
+      toast.error(message);
+    } finally {
+      setReserving(false);
+    }
+  }, [id, toast, fetchData]);
+
   if (loading) return <DetailSkeleton />;
   if (!device) return null;
 
@@ -393,8 +415,8 @@ export default function DeviceDetailPage() {
         Back to Devices
       </button>
 
-      {/* Header */}
-      <div className="flex items-start justify-between">
+      {/* Header with action buttons on the right */}
+      <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
             device.status === DeviceStatus.ERROR
@@ -416,7 +438,52 @@ export default function DeviceDetailPage() {
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
               {device.manufacturer}{device.manufacturer && ' · '}{device.serial}
             </p>
+            {device.status === DeviceStatus.IN_USE && currentUser && (
+              <p className="text-sm text-sky-600 dark:text-sky-400 mt-1 font-medium">
+                In Use by {currentUser.name}
+                {reservationCount > 0 && (
+                  <span className="ml-2 text-xs text-gray-500 dark:text-gray-400 font-normal">
+                    · {reservationCount} waiting
+                  </span>
+                )}
+              </p>
+            )}
           </div>
+        </div>
+
+        {/* Action buttons */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {device.status === DeviceStatus.ONLINE && (
+            <button
+              onClick={async () => {
+                try {
+                  const res = await api.post<{ data: { id: string } }>(`/devices/${id}/connect`);
+                  navigate(`/remote/${res.data.id}?deviceId=${id}`);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : 'Failed to connect');
+                }
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700 text-sm font-medium transition-colors shadow-sm hover:shadow"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polygon points="5,3 19,12 5,21" fill="currentColor" stroke="none" />
+              </svg>
+              Connect
+            </button>
+          )}
+          {device.status === DeviceStatus.IN_USE && (
+            <button
+              onClick={handleReserve}
+              disabled={reserving}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400 dark:border-amber-800 dark:hover:bg-amber-900/40 text-sm font-medium transition-colors disabled:opacity-50"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              {reserving ? 'Reserving...' : 'Notify me'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -445,6 +512,11 @@ export default function DeviceDetailPage() {
           <InfoRow label="Screen Resolution">
             {device.screenResolution || '-'}
           </InfoRow>
+          {device.ramSize && (
+            <InfoRow label="RAM">
+              {device.ramSize}
+            </InfoRow>
+          )}
           <InfoRow label="Battery">
             {device.batteryLevel != null ? (
               <span className="inline-flex items-center gap-1.5">
@@ -453,6 +525,11 @@ export default function DeviceDetailPage() {
               </span>
             ) : '-'}
           </InfoRow>
+          {device.status === DeviceStatus.IN_USE && currentUser && (
+            <InfoRow label="Current User">
+              <span className="text-sky-600 dark:text-sky-400 font-medium">{currentUser.name}</span>
+            </InfoRow>
+          )}
           <InfoRow label="Computer">
             {computerName || '-'}
           </InfoRow>

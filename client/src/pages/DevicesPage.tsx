@@ -108,10 +108,20 @@ function DeviceCardSkeleton() {
 // Device Card
 // ---------------------------------------------------------------------------
 
-function DeviceCard({ device, onConnect, onDetail }: {
-  device: { id: string; model?: string; serial: string; manufacturer?: string; osVersion?: string; status: DeviceStatus; screenResolution?: string; batteryLevel?: number; nickname?: string };
+function SpecItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-gray-700/30 last:border-0">
+      <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider">{label}</span>
+      <span className="text-xs text-gray-700 dark:text-gray-300 font-medium">{value}</span>
+    </div>
+  );
+}
+
+function DeviceCard({ device, onConnect, onDetail, onReserve }: {
+  device: { id: string; model?: string; serial: string; manufacturer?: string; osVersion?: string; status: DeviceStatus; screenResolution?: string; batteryLevel?: number; ramSize?: string; nickname?: string; currentUser?: { id: string; name: string }; reservationCount?: number };
   onConnect: (id: string) => void;
   onDetail: (id: string) => void;
+  onReserve: (id: string) => void;
 }) {
   const cfg = statusConfig[device.status];
   const isConnectable = device.status === DeviceStatus.ONLINE;
@@ -121,7 +131,7 @@ function DeviceCard({ device, onConnect, onDetail }: {
     <div
       onClick={() => onDetail(device.id)}
       className="group relative rounded-xl border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800/80 p-5 transition-all hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 cursor-pointer">
-      {/* Status dot - top right */}
+      {/* Status badge - top right */}
       <div className="absolute top-4 right-4">
         <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${cfg.bg} ${cfg.text}`}>
           <span className={`h-1.5 w-1.5 rounded-full ${cfg.dot}`} />
@@ -129,8 +139,8 @@ function DeviceCard({ device, onConnect, onDetail }: {
         </span>
       </div>
 
-      {/* Device info */}
-      <div className="flex items-start gap-3 mb-4 pr-20">
+      {/* Device header */}
+      <div className="flex items-start gap-3 mb-3 pr-20">
         <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
           device.status === DeviceStatus.ERROR
             ? 'bg-red-50 text-red-500 dark:bg-red-900/30 dark:text-red-400'
@@ -143,31 +153,29 @@ function DeviceCard({ device, onConnect, onDetail }: {
             {device.nickname || device.model || device.serial}
           </h3>
           <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-            {device.manufacturer}{device.manufacturer && ' · '}{device.serial}
+            {device.manufacturer || 'Unknown'}
           </p>
         </div>
       </div>
 
-      {/* Device specs */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400 mb-4">
-        {device.osVersion && (
-          <span className="inline-flex items-center gap-1">
-            <span className="text-[10px] font-bold text-gray-400 dark:text-gray-500">OS</span>
-            Android {device.osVersion}
-          </span>
-        )}
-        {device.screenResolution && (
-          <span>{device.screenResolution}</span>
-        )}
+      {/* Device specs grid */}
+      <div className="mb-4 rounded-lg bg-gray-50 dark:bg-gray-900/40 px-3 py-1.5">
+        <SpecItem label="Serial" value={device.serial} />
+        {device.osVersion && <SpecItem label="OS" value={`Android ${device.osVersion}`} />}
+        {device.screenResolution && <SpecItem label="Display" value={device.screenResolution} />}
+        {device.ramSize && <SpecItem label="RAM" value={device.ramSize} />}
         {device.batteryLevel != null && (
-          <span className="inline-flex items-center gap-1">
-            <IconBattery level={device.batteryLevel} className="w-4 h-4" />
-            {device.batteryLevel}%
-          </span>
+          <div className="flex items-center justify-between py-1.5">
+            <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider">Battery</span>
+            <span className="inline-flex items-center gap-1 text-xs font-medium">
+              <IconBattery level={device.batteryLevel} className="w-4 h-4" />
+              <span className="text-gray-700 dark:text-gray-300">{device.batteryLevel}%</span>
+            </span>
+          </div>
         )}
       </div>
 
-      {/* Connect button */}
+      {/* Connect / In Use button */}
       <button
         onClick={(e) => { e.stopPropagation(); onConnect(device.id); }}
         disabled={!isConnectable}
@@ -182,7 +190,7 @@ function DeviceCard({ device, onConnect, onDetail }: {
         {isInUse ? (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
-            In Use
+            {device.currentUser ? `In Use · ${device.currentUser.name}` : 'In Use'}
           </>
         ) : isConnectable ? (
           <>
@@ -193,6 +201,23 @@ function DeviceCard({ device, onConnect, onDetail }: {
           'Unavailable'
         )}
       </button>
+
+      {/* Notify me + waiting count for IN_USE devices */}
+      {isInUse && (
+        <div className="flex items-center gap-2 mt-2">
+          <button
+            onClick={(e) => { e.stopPropagation(); onReserve(device.id); }}
+            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400 dark:hover:bg-amber-900/40 transition-colors"
+          >
+            Notify me
+          </button>
+          {(device.reservationCount ?? 0) > 0 && (
+            <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+              {device.reservationCount} waiting
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -240,6 +265,15 @@ export default function DevicesPage() {
       navigate(`/remote/${res.data.id}?deviceId=${deviceId}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to connect');
+    }
+  };
+
+  const handleReserve = async (deviceId: string) => {
+    try {
+      await api.post(`/devices/${deviceId}/reserve`);
+      toast.success('You will be notified when this device is available');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to reserve');
     }
   };
 
@@ -303,7 +337,7 @@ export default function DevicesPage() {
           Array.from({ length: 8 }).map((_, i) => <DeviceCardSkeleton key={i} />)
         ) : filteredDevices.length > 0 ? (
           filteredDevices.map((device) => (
-            <DeviceCard key={device.id} device={device} onConnect={handleConnect} onDetail={(id) => navigate(`/devices/${id}`)} />
+            <DeviceCard key={device.id} device={device} onConnect={handleConnect} onDetail={(id) => navigate(`/devices/${id}`)} onReserve={handleReserve} />
           ))
         ) : (
           <div className="col-span-full flex flex-col items-center justify-center py-16 text-gray-400 dark:text-gray-500">

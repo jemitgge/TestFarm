@@ -33,6 +33,7 @@ export class AdbService {
           osVersion: details.osVersion || '',
           screenResolution: details.screenResolution,
           batteryLevel: details.batteryLevel,
+          ramSize: details.ramSize,
           status: DeviceStatus.ONLINE,
         });
       }
@@ -59,6 +60,7 @@ export class AdbService {
     osVersion?: string;
     screenResolution?: string;
     batteryLevel?: number;
+    ramSize?: string;
   } {
     try {
       const shellExec = (cmd: string): string | undefined => {
@@ -91,7 +93,18 @@ export class AdbService {
         if (match) batteryLevel = parseInt(match[1], 10);
       }
 
-      return { model, manufacturer, osVersion, screenResolution, batteryLevel };
+      let ramSize: string | undefined;
+      const memInfo = shellExec('cat /proc/meminfo | grep MemTotal');
+      if (memInfo) {
+        const match = memInfo.match(/MemTotal:\s*(\d+)/);
+        if (match) {
+          const kb = parseInt(match[1], 10);
+          const gb = Math.round(kb / 1024 / 1024);
+          ramSize = gb >= 1 ? `${gb} GB` : `${Math.round(kb / 1024)} MB`;
+        }
+      }
+
+      return { model, manufacturer, osVersion, screenResolution, batteryLevel, ramSize };
     } catch {
       return {};
     }
@@ -123,6 +136,7 @@ export class AdbService {
             osVersion: details.osVersion || '',
             screenResolution: details.screenResolution,
             batteryLevel: details.batteryLevel,
+            ramSize: details.ramSize,
             status: DeviceStatus.ONLINE,
           } as DeviceInfo;
         });
@@ -141,6 +155,7 @@ export class AdbService {
     osVersion?: string;
     screenResolution?: string;
     batteryLevel?: number;
+    ramSize?: string;
   }> {
     const shellExec = (cmd: string): Promise<string | undefined> =>
       new Promise((resolve) => {
@@ -157,7 +172,8 @@ export class AdbService {
       shellExec('getprop ro.build.version.release'),
       shellExec('wm size'),
       shellExec('dumpsys battery | grep level'),
-    ]).then(([model, manufacturer, osVersion, wmSize, battery]) => {
+      shellExec('cat /proc/meminfo | grep MemTotal'),
+    ]).then(([model, manufacturer, osVersion, wmSize, battery, memInfo]) => {
       let screenResolution: string | undefined;
       if (wmSize) {
         const match = wmSize.match(/(\d+x\d+)/);
@@ -170,7 +186,17 @@ export class AdbService {
         if (match) batteryLevel = parseInt(match[1], 10);
       }
 
-      return { model, manufacturer, osVersion, screenResolution, batteryLevel };
+      let ramSize: string | undefined;
+      if (memInfo) {
+        const match = memInfo.match(/MemTotal:\s*(\d+)/);
+        if (match) {
+          const kb = parseInt(match[1], 10);
+          const gb = Math.round(kb / 1024 / 1024);
+          ramSize = gb >= 1 ? `${gb} GB` : `${Math.round(kb / 1024)} MB`;
+        }
+      }
+
+      return { model, manufacturer, osVersion, screenResolution, batteryLevel, ramSize };
     });
   }
 }
