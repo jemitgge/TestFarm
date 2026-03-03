@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useWebSocket } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import type { InputEvent, RecordedAction } from '@testfarm/shared';
 
 interface RemoteScreenProps {
   sessionId: string;
@@ -194,6 +196,21 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
     img.src = url;
   }, []);
 
+  // ---- Action Recording (refs declared early so emitInput is available to handlers) ----
+  const actionRecordRef = useRef<{ startTime: number; actions: RecordedAction[] } | null>(null);
+
+  // Wrapper: emit input AND record if action recording is active
+  const emitInput = useCallback((inputData: InputEvent) => {
+    emit('scrcpy:input', inputData as unknown as Record<string, unknown>);
+    if (actionRecordRef.current) {
+      actionRecordRef.current.actions.push({
+        type: inputData.type,
+        timestamp: Date.now() - actionRecordRef.current.startTime,
+        data: inputData,
+      });
+    }
+  }, [emit]);
+
   // Swipe detection refs
   const dragStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
@@ -232,7 +249,7 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       if (dist >= 0.02) {
         // Swipe detected
         console.log(`[RemoteScreen] Swipe: (${start.x.toFixed(2)},${start.y.toFixed(2)}) → (${x.toFixed(2)},${y.toFixed(2)}) dist=${dist.toFixed(3)}`);
-        emit('scrcpy:input', {
+        emitInput({
           type: 'swipe',
           startX: start.x,
           startY: start.y,
@@ -244,13 +261,13 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       }
     }
 
-    emit('scrcpy:input', {
+    emitInput({
       type: `touch_${type}`,
       x,
       y,
       pressure: e.pressure,
     });
-  }, [connectionState, emit]);
+  }, [connectionState, emitInput]);
 
   // Mouse wheel → scroll event (must be non-passive to allow preventDefault)
   useEffect(() => {
@@ -263,12 +280,12 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       const x = (e.clientX - rect.left) / rect.width;
       const y = (e.clientY - rect.top) / rect.height;
       const deltaY = e.deltaY > 0 ? 1 : -1;
-      emit('scrcpy:input', { type: 'scroll', x, y, deltaY });
+      emitInput({ type: 'scroll', x, y, deltaY });
     };
 
     canvas.addEventListener('wheel', handler, { passive: false });
     return () => canvas.removeEventListener('wheel', handler);
-  }, [connectionState, emit]);
+  }, [connectionState, emitInput]);
 
   // Keyboard input
   useEffect(() => {
@@ -276,7 +293,7 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
 
     const handleKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
-      emit('scrcpy:input', {
+      emitInput({
         type: 'key_down',
         keyCode: e.keyCode,
         key: e.key,
@@ -285,7 +302,7 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
 
     const handleKeyUp = (e: KeyboardEvent) => {
       e.preventDefault();
-      emit('scrcpy:input', {
+      emitInput({
         type: 'key_up',
         keyCode: e.keyCode,
         key: e.key,
@@ -299,7 +316,7 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [connectionState, emit]);
+  }, [connectionState, emitInput]);
 
   // Screenshot save
   const handleScreenshot = useCallback(() => {
@@ -310,6 +327,185 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
     link.href = canvas.toDataURL('image/png');
     link.click();
   }, [deviceId]);
+
+  // ---- Screen Recording (MediaRecorder) ----
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const [isScreenRecording, setIsScreenRecording] = useState(false);
+
+  const startScreenRecording = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const stream = canvas.captureStream(30);
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm; codecs=vp9' });
+    recordedChunksRef.current = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.download = `testfarm-${deviceId}-${Date.now()}.webm`;
+      a.href = url;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+    recorder.start(1000);
+    mediaRecorderRef.current = recorder;
+    setIsScreenRecording(true);
+  }, [deviceId]);
+
+  const stopScreenRecording = useCallback(() => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    mediaRecorderRef.current = null;
+    setIsScreenRecording(false);
+  }, []);
+
+  // ---- Action Recording (state) ----
+  const [isActionRecording, setIsActionRecording] = useState(false);
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const pendingActionsRef = useRef<RecordedAction[]>([]);
+  const pendingDurationRef = useRef(0);
+
+  const startActionRecording = useCallback(() => {
+    actionRecordRef.current = { startTime: Date.now(), actions: [] };
+    setIsActionRecording(true);
+  }, []);
+
+  const stopActionRecording = useCallback(() => {
+    if (!actionRecordRef.current) return;
+    pendingActionsRef.current = actionRecordRef.current.actions;
+    pendingDurationRef.current = Date.now() - actionRecordRef.current.startTime;
+    actionRecordRef.current = null;
+    setIsActionRecording(false);
+    setSaveName(`Recording ${new Date().toLocaleTimeString()}`);
+    setShowSaveDialog(true);
+  }, []);
+
+  const saveActionSequence = useCallback(async () => {
+    if (!saveName.trim() || pendingActionsRef.current.length === 0) return;
+    setIsSaving(true);
+    try {
+      await api.post('/action-sequences', {
+        name: saveName.trim(),
+        deviceId,
+        actions: pendingActionsRef.current,
+        duration: pendingDurationRef.current,
+      });
+      setShowSaveDialog(false);
+      pendingActionsRef.current = [];
+    } catch (e) {
+      console.error('[RemoteScreen] Failed to save action sequence:', e);
+    } finally {
+      setIsSaving(false);
+    }
+  }, [saveName, deviceId]);
+
+  const discardActionSequence = useCallback(() => {
+    setShowSaveDialog(false);
+    pendingActionsRef.current = [];
+  }, []);
+
+  // ---- APK Install ----
+  const [apkInstalling, setApkInstalling] = useState(false);
+  const [apkStatus, setApkStatus] = useState<{ status: string; message?: string } | null>(null);
+  const apkFileInputRef = useRef<HTMLInputElement>(null);
+
+  // APK install status listener
+  useEffect(() => {
+    if (!socket || !isConnected) return;
+
+    const handler = (data: { requestId: string; status: string; message?: string }) => {
+      setApkStatus(data);
+      if (data.status === 'success' || data.status === 'failed') {
+        setApkInstalling(false);
+        setTimeout(() => setApkStatus(null), 5000);
+      }
+    };
+
+    socket.on('apk:install:status', handler);
+    return () => { socket.off('apk:install:status', handler); };
+  }, [socket, isConnected]);
+
+  const handleApkSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !socket) return;
+
+    if (!file.name.endsWith('.apk')) {
+      setApkStatus({ status: 'failed', message: 'Only .apk files allowed' });
+      setTimeout(() => setApkStatus(null), 5000);
+      return;
+    }
+
+    if (file.size > 200 * 1024 * 1024) {
+      setApkStatus({ status: 'failed', message: 'File too large (max 200MB)' });
+      setTimeout(() => setApkStatus(null), 5000);
+      return;
+    }
+
+    setApkInstalling(true);
+    setApkStatus({ status: 'uploading' });
+
+    file.arrayBuffer().then((buffer) => {
+      socket.emit('apk:install', { fileName: file.name }, buffer);
+    });
+
+    e.target.value = '';
+  }, [socket]);
+
+  // ---- Action Playback ----
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackProgress, setPlaybackProgress] = useState<{ current: number; total: number } | null>(null);
+  const [showPlaybackPicker, setShowPlaybackPicker] = useState(false);
+  const [sequences, setSequences] = useState<{ id: string; name: string; actionCount: number; duration: number }[]>([]);
+
+  // Playback socket listeners
+  useEffect(() => {
+    if (!socket || !isConnected) return;
+
+    const onStarted = () => { setIsPlaying(true); setPlaybackProgress(null); };
+    const onProgress = (data: { currentIndex: number; total: number }) => {
+      setPlaybackProgress({ current: data.currentIndex + 1, total: data.total });
+    };
+    const onDone = () => { setIsPlaying(false); setPlaybackProgress(null); };
+    const onStopped = () => { setIsPlaying(false); setPlaybackProgress(null); };
+
+    socket.on('scrcpy:playback:started', onStarted);
+    socket.on('scrcpy:playback:progress', onProgress);
+    socket.on('scrcpy:playback:done', onDone);
+    socket.on('scrcpy:playback:stopped', onStopped);
+
+    return () => {
+      socket.off('scrcpy:playback:started', onStarted);
+      socket.off('scrcpy:playback:progress', onProgress);
+      socket.off('scrcpy:playback:done', onDone);
+      socket.off('scrcpy:playback:stopped', onStopped);
+    };
+  }, [socket, isConnected]);
+
+  const openPlaybackPicker = useCallback(async () => {
+    try {
+      const res = await api.get<{ data: { id: string; name: string; actionCount: number; duration: number }[] }>('/action-sequences');
+      setSequences(res.data);
+      setShowPlaybackPicker(true);
+    } catch (e) {
+      console.error('[RemoteScreen] Failed to load sequences:', e);
+    }
+  }, []);
+
+  const startPlayback = useCallback((seqId: string) => {
+    emit('scrcpy:playback:start', { actionSequenceId: seqId });
+    setShowPlaybackPicker(false);
+  }, [emit]);
+
+  const stopPlayback = useCallback(() => {
+    emit('scrcpy:playback:stop', {});
+  }, [emit]);
 
   return (
     <div ref={containerRef} className="flex flex-col items-center h-full">
@@ -379,14 +575,176 @@ export default function RemoteScreen({ sessionId, deviceId, onDisconnected }: Re
       {/* Device control buttons */}
       {connectionState === 'streaming' && (
         <div className="flex-shrink-0 flex gap-2 mt-2 py-2">
-          <ControlButton label="Back" onClick={() => emit('scrcpy:input', { type: 'back' })} />
-          <ControlButton label="Home" onClick={() => emit('scrcpy:input', { type: 'home' })} />
-          <ControlButton label="Recent" onClick={() => emit('scrcpy:input', { type: 'recent' })} />
-          <ControlButton label="Vol+" onClick={() => emit('scrcpy:input', { type: 'volume_up' })} />
-          <ControlButton label="Vol-" onClick={() => emit('scrcpy:input', { type: 'volume_down' })} />
-          <ControlButton label="Power" onClick={() => emit('scrcpy:input', { type: 'power' })} />
+          <ControlButton label="Back" onClick={() => emitInput({ type: 'back' })} />
+          <ControlButton label="Home" onClick={() => emitInput({ type: 'home' })} />
+          <ControlButton label="Recent" onClick={() => emitInput({ type: 'recent' })} />
+          <ControlButton label="Vol+" onClick={() => emitInput({ type: 'volume_up' })} />
+          <ControlButton label="Vol-" onClick={() => emitInput({ type: 'volume_down' })} />
+          <ControlButton label="Power" onClick={() => emitInput({ type: 'power' })} />
           <span className="w-px h-6 bg-gray-300 dark:bg-gray-600" />
           <ControlButton label="Screenshot" onClick={handleScreenshot} />
+          <button
+            onClick={isScreenRecording ? stopScreenRecording : startScreenRecording}
+            className={`px-3 py-1.5 rounded text-sm font-medium transition flex items-center gap-1.5 ${
+              isScreenRecording
+                ? 'bg-red-600 text-white hover:bg-red-700'
+                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'
+            }`}
+          >
+            {isScreenRecording && (
+              <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+            )}
+            {isScreenRecording ? 'Stop Rec' : 'Record'}
+          </button>
+          <button
+            onClick={isActionRecording ? stopActionRecording : startActionRecording}
+            className={`px-3 py-1.5 rounded text-sm font-medium transition flex items-center gap-1.5 ${
+              isActionRecording
+                ? 'bg-orange-600 text-white hover:bg-orange-700'
+                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'
+            }`}
+          >
+            {isActionRecording && (
+              <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+            )}
+            {isActionRecording ? 'Stop REC' : 'REC'}
+          </button>
+          <span className="w-px h-6 bg-gray-300 dark:bg-gray-600" />
+          <input
+            ref={apkFileInputRef}
+            type="file"
+            accept=".apk"
+            className="hidden"
+            onChange={handleApkSelect}
+          />
+          <button
+            onClick={() => apkFileInputRef.current?.click()}
+            disabled={apkInstalling}
+            className={`px-3 py-1.5 rounded text-sm font-medium transition flex items-center gap-1.5 ${
+              apkInstalling
+                ? 'bg-blue-600 text-white cursor-wait'
+                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'
+            }`}
+          >
+            {apkInstalling && <span className="h-2 w-2 rounded-full bg-white animate-pulse" />}
+            {apkInstalling ? 'Installing...' : 'APK'}
+          </button>
+          <span className="w-px h-6 bg-gray-300 dark:bg-gray-600" />
+          {isPlaying ? (
+            <button
+              onClick={stopPlayback}
+              className="px-3 py-1.5 rounded text-sm font-medium transition flex items-center gap-1.5 bg-purple-600 text-white hover:bg-purple-700"
+            >
+              <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+              Stop Play
+            </button>
+          ) : (
+            <button
+              onClick={openPlaybackPicker}
+              className="px-3 py-1.5 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded text-sm hover:bg-gray-300 dark:hover:bg-gray-600 transition"
+            >
+              Play
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* APK install status banner */}
+      {apkStatus && (
+        <div className={`absolute bottom-16 left-4 right-4 rounded-lg px-4 py-2 text-sm text-white z-10 ${
+          apkStatus.status === 'success' ? 'bg-emerald-600/90' :
+          apkStatus.status === 'failed' ? 'bg-red-600/90' :
+          'bg-blue-600/90'
+        }`}>
+          {apkStatus.status === 'uploading' && 'Uploading APK...'}
+          {apkStatus.status === 'transferring' && 'Transferring to device...'}
+          {apkStatus.status === 'installing' && 'Installing APK on device...'}
+          {apkStatus.status === 'success' && (apkStatus.message || 'APK installed successfully')}
+          {apkStatus.status === 'failed' && (apkStatus.message || 'Installation failed')}
+        </div>
+      )}
+
+      {/* Playback progress bar */}
+      {isPlaying && playbackProgress && (
+        <div className="absolute bottom-16 left-4 right-4 bg-black/70 rounded-lg px-4 py-2 flex items-center gap-3">
+          <div className="flex-1 bg-gray-600 rounded-full h-2 overflow-hidden">
+            <div
+              className="bg-purple-500 h-full rounded-full transition-all duration-300"
+              style={{ width: `${(playbackProgress.current / playbackProgress.total) * 100}%` }}
+            />
+          </div>
+          <span className="text-white text-xs whitespace-nowrap">
+            {playbackProgress.current}/{playbackProgress.total}
+          </span>
+        </div>
+      )}
+
+      {/* Playback picker dialog */}
+      {showPlaybackPicker && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white dark:bg-gray-800 rounded-xl p-6 w-96 shadow-xl max-h-[60vh] flex flex-col">
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Select Action Sequence</h3>
+            {sequences.length === 0 ? (
+              <p className="text-sm text-gray-500 dark:text-gray-400 py-8 text-center">No saved sequences</p>
+            ) : (
+              <div className="flex-1 overflow-y-auto space-y-2 min-h-0">
+                {sequences.map((seq) => (
+                  <button
+                    key={seq.id}
+                    onClick={() => startPlayback(seq.id)}
+                    className="w-full text-left px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition"
+                  >
+                    <div className="text-sm font-medium text-gray-900 dark:text-white">{seq.name}</div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                      {seq.actionCount} actions · {Math.floor(seq.duration / 60000)}:{String(Math.floor((seq.duration % 60000) / 1000)).padStart(2, '0')}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={() => setShowPlaybackPicker(false)}
+              className="mt-4 w-full px-4 py-2 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Action sequence save dialog */}
+      {showSaveDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white dark:bg-gray-800 rounded-xl p-6 w-80 shadow-xl">
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">Save Action Sequence</h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+              {pendingActionsRef.current.length} actions recorded
+            </p>
+            <input
+              type="text"
+              value={saveName}
+              onChange={(e) => setSaveName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && saveActionSequence()}
+              placeholder="Sequence name..."
+              autoFocus
+              className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 mb-4"
+            />
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={discardActionSequence}
+                className="px-4 py-2 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition"
+              >
+                Discard
+              </button>
+              <button
+                onClick={saveActionSequence}
+                disabled={isSaving || !saveName.trim()}
+                className="px-4 py-2 text-sm bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 transition"
+              >
+                {isSaving ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

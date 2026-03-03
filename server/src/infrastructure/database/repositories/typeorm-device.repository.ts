@@ -91,9 +91,21 @@ export class TypeormDeviceRepository implements IDeviceRepository {
       status: entity.status,
       screenResolution: entity.screenResolution,
       batteryLevel: entity.batteryLevel,
+      nickname: entity.nickname,
+      team: entity.team,
+      notes: entity.notes,
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
     });
+  }
+
+  async findByIdWithComputer(id: string): Promise<{ device: Device; computerName?: string } | null> {
+    const entity = await this.repo.findOne({ where: { id }, relations: ['computer'] });
+    if (!entity) return null;
+    return {
+      device: this.toDomain(entity),
+      computerName: entity.computer?.name,
+    };
   }
 
   private toOrm(domain: Device): Partial<DeviceOrmEntity> {
@@ -107,6 +119,9 @@ export class TypeormDeviceRepository implements IDeviceRepository {
       status: domain.status,
       screenResolution: domain.screenResolution,
       batteryLevel: domain.batteryLevel,
+      nickname: domain.nickname,
+      team: domain.team,
+      notes: domain.notes,
       updatedAt: domain.updatedAt,
     };
   }

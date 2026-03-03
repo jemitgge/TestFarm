@@ -1,18 +1,30 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ServeStaticModule } from '@nestjs/serve-static';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
+import { join } from 'path';
 import { ComputerModule } from './modules/computer/computer.module';
 import { DeviceModule } from './modules/device/device.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { SessionModule } from './modules/session/session.module';
 import { WebsocketModule } from './modules/websocket/websocket.module';
+import { ActionSequenceModule } from './modules/action-sequence/action-sequence.module';
 import { VersionController } from './presentation/controllers/version.controller';
 import { HealthController } from './presentation/controllers/health.controller';
 
 @Module({
   imports: [
+    // Serve client static files in production (SERVE_STATIC=true)
+    ...(process.env.SERVE_STATIC === 'true'
+      ? [
+          ServeStaticModule.forRoot({
+            rootPath: join(__dirname, '../../client/dist'),
+            exclude: ['/api/(.*)', '/auth/(.*)', '/ws/(.*)'],
+          }),
+        ]
+      : []),
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
@@ -41,6 +53,7 @@ import { HealthController } from './presentation/controllers/health.controller';
     AuthModule,
     SessionModule,
     WebsocketModule,
+    ActionSequenceModule,
   ],
   controllers: [VersionController, HealthController],
   providers: [

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { SessionStatus } from '@testfarm/shared';
-import { ISessionRepository } from '../../../domain/repositories/session.repository';
+import { ISessionRepository, SessionWithUser } from '../../../domain/repositories/session.repository';
 import { Session } from '../../../domain/entities/session.entity';
 import { SessionOrmEntity } from '../typeorm-entities/session.orm-entity';
 
@@ -52,6 +52,20 @@ export class TypeormSessionRepository implements ISessionRepository {
     return session;
   }
 
+  async findByDeviceId(deviceId: string, limit = 20): Promise<SessionWithUser[]> {
+    const entities = await this.repo.find({
+      where: { deviceId },
+      order: { startedAt: 'DESC' },
+      take: limit,
+      relations: ['user'],
+    });
+    return entities.map((e) => ({
+      ...this.toDomain(e),
+      userName: e.user?.name,
+      userEmail: e.user?.email,
+    }));
+  }
+
   async endAllActive(): Promise<void> {
     await this.repo
       .createQueryBuilder()
@@ -82,6 +96,8 @@ export class TypeormSessionRepository implements ISessionRepository {
       startedAt: entity.startedAt,
       endedAt: entity.endedAt,
       status: entity.status,
+      inputCount: entity.inputCount,
+      actionSummary: entity.actionSummary,
     });
   }
 
@@ -92,6 +108,8 @@ export class TypeormSessionRepository implements ISessionRepository {
       deviceId: domain.deviceId,
       endedAt: domain.endedAt,
       status: domain.status,
+      inputCount: domain.inputCount,
+      actionSummary: domain.actionSummary,
     };
   }
 }

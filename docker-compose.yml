@@ -19,6 +19,33 @@ services:
       timeout: 5s
       retries: 5
 
+  testfarm-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: testfarm-app
+    environment:
+      PORT: "3001"
+      NODE_ENV: production
+      SERVE_STATIC: "true"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USERNAME: testfarm
+      DB_PASSWORD: testfarm_dev
+      DB_DATABASE: testfarm
+      DB_SYNC: "true"
+      DB_LOGGING: "false"
+      JWT_SECRET: testfarm-jwt-secret-change-in-production
+      JWT_EXPIRES_IN: 7d
+      REGISTRATION_TOKEN: tf_reg_dev_token_change_in_production
+      CLIENT_URL: "*"
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: testfarm-pgadmin

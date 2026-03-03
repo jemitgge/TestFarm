@@ -32,6 +32,15 @@ export class DeviceOrmEntity {
   @Column({ name: 'battery_level', type: 'int', nullable: true })
   batteryLevel: number;
 
+  @Column({ length: 255, nullable: true })
+  nickname: string;
+
+  @Column({ length: 100, nullable: true })
+  team: string;
+
+  @Column({ type: 'text', nullable: true })
+  notes: string;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

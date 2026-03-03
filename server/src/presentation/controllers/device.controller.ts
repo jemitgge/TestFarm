@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Param, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UserRole } from '@testfarm/shared';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
@@ -6,6 +6,8 @@ import { RolesGuard } from '../guards/roles.guard';
 import { Roles } from '../decorators/roles.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
 import { ListDevicesUseCase } from '../../application/usecases/device/list-devices.usecase';
+import { GetDeviceDetailUseCase } from '../../application/usecases/device/get-device-detail.usecase';
+import { UpdateDeviceMetadataUseCase } from '../../application/usecases/device/update-device-metadata.usecase';
 import { ConnectDeviceUseCase } from '../../application/usecases/device/connect-device.usecase';
 import { DisconnectDeviceUseCase } from '../../application/usecases/device/disconnect-device.usecase';
 import { User } from '../../domain/entities/user.entity';
@@ -17,6 +19,8 @@ import { User } from '../../domain/entities/user.entity';
 export class DeviceController {
   constructor(
     private readonly listDevices: ListDevicesUseCase,
+    private readonly getDeviceDetail: GetDeviceDetailUseCase,
+    private readonly updateDeviceMetadata: UpdateDeviceMetadataUseCase,
     private readonly connectDevice: ConnectDeviceUseCase,
     private readonly disconnectDevice: DisconnectDeviceUseCase,
   ) {}
@@ -26,6 +30,24 @@ export class DeviceController {
   async list() {
     const devices = await this.listDevices.execute();
     return { data: devices };
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get device detail with usage history' })
+  async detail(@Param('id') id: string) {
+    const result = await this.getDeviceDetail.execute(id);
+    return { data: result };
+  }
+
+  @Patch(':id')
+  @Roles(UserRole.ADMIN, UserRole.TESTER)
+  @ApiOperation({ summary: 'Update device metadata (nickname, team, notes)' })
+  async updateMeta(
+    @Param('id') id: string,
+    @Body() body: { nickname?: string; team?: string; notes?: string },
+  ) {
+    const device = await this.updateDeviceMetadata.execute(id, body);
+    return { data: device };
   }
 
   @Post(':id/connect')

@@ -1,6 +1,6 @@
 {
   "name": "testfarm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Remote device test farm system",
   "workspaces": [
@@ -10,6 +10,7 @@
     "agent"
   ],
   "scripts": {
+    "dev": "npm run dev:server & npm run dev:client & wait",
     "dev:server": "npm run dev --workspace=server",
     "dev:client": "npm run dev --workspace=client",
     "dev:agent": "npm run dev --workspace=agent",

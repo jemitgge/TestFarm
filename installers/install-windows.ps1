@@ -2,9 +2,10 @@
 # TestFarm Agent - Windows One-Click Installer (PowerShell)
 #
 # Usage:
-#   1. 서버에서: npm run package:agent  (dist/testfarm-agent/ 생성)
+#   1. npm run package:agent  (dist/testfarm-agent/ 생성)
 #   2. 해당 폴더를 윈도우 PC에 복사
-#   3. PowerShell 관리자 권한 실행:
+#   3. agent-config.json에 serverUrl, registrationToken 입력
+#   4. PowerShell 관리자 권한 실행:
 #        Set-ExecutionPolicy Bypass -Scope Process -Force
 #        .\install.ps1
 #
@@ -15,10 +16,7 @@
 
 $ErrorActionPreference = "Stop"
 
-$INSTALL_DIR = "C:\TestFarm"
-$AGENT_DIR = "$INSTALL_DIR\agent"
-$CONFIG_DIR = "$env:USERPROFILE\.testfarm"
-$ADB_DIR = "$INSTALL_DIR\platform-tools"
+# Paths are configured after source detection (Step 0)
 
 function Log($msg) { Write-Host "[TestFarm] $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "[TestFarm] $msg" -ForegroundColor Yellow }
@@ -46,37 +44,55 @@ $isStandalone = (Test-Path (Join-Path $SCRIPT_DIR "dist")) -and
 
 if ($isStandalone) {
     Log "Standalone agent package detected"
-    $SOURCE_DIR = $SCRIPT_DIR
 } else {
     Err "This script must be run from the testfarm-agent package folder.`nRun 'npm run package:agent' on the server first to create the package."
 }
 
+# All paths relative to the script (execution) directory
+$AGENT_DIR = $SCRIPT_DIR
+$CONFIG_DIR = $SCRIPT_DIR
+$ADB_DIR = Join-Path $SCRIPT_DIR "platform-tools"
+
 # ============================================================
 # Step 1: Get server info
 # ============================================================
-$NAS_CONFIG_URL = $env:TESTFARM_NAS_CONFIG_URL
+# Priority: agent-config.json > NAS env var > interactive prompt
+$configFile = Join-Path $SCRIPT_DIR "agent-config.json"
+if (Test-Path $configFile) {
+    $existingConfig = Get-Content $configFile -Raw | ConvertFrom-Json
+    if ($existingConfig.serverUrl) { $SERVER_URL = $existingConfig.serverUrl }
+    if ($existingConfig.registrationToken) { $REG_TOKEN = $existingConfig.registrationToken }
+    elseif ($existingConfig.agentKey) { $REG_TOKEN = $existingConfig.agentKey }
+    if ($SERVER_URL -and $REG_TOKEN) {
+        Log "Config loaded from agent-config.json"
+    }
+}
 
-if ($NAS_CONFIG_URL) {
-    Log "Using NAS config from env: $NAS_CONFIG_URL"
-    try {
-        $configJson = Invoke-RestMethod -Uri $NAS_CONFIG_URL -Method Get
-    } catch {
-        Err "Failed to download config from NAS: $_"
+if (-not $SERVER_URL -or -not $REG_TOKEN) {
+    $NAS_CONFIG_URL = $env:TESTFARM_NAS_CONFIG_URL
+
+    if ($NAS_CONFIG_URL) {
+        Log "Using NAS config from env: $NAS_CONFIG_URL"
+        try {
+            $configJson = Invoke-RestMethod -Uri $NAS_CONFIG_URL -Method Get
+        } catch {
+            Err "Failed to download config from NAS: $_"
+        }
+        $SERVER_URL = $configJson.serverUrl
+        $REG_TOKEN = $configJson.registrationToken
+        $NAS_BASE_URL = $configJson.nasBaseUrl
+    } else {
+        Write-Host "  Server URL and Registration Token are required." -ForegroundColor White
+        Write-Host ""
+        $SERVER_URL = Read-Host "  Server URL (e.g., http://192.168.0.8:13001)"
+        $SERVER_URL = $SERVER_URL.TrimEnd("/")
+        # Ensure http:// prefix
+        if ($SERVER_URL -and $SERVER_URL -notmatch "^https?://") {
+            $SERVER_URL = "http://$SERVER_URL"
+        }
+        $REG_TOKEN = Read-Host "  Registration Token"
+        $NAS_BASE_URL = $null
     }
-    $SERVER_URL = $configJson.serverUrl
-    $REG_TOKEN = $configJson.registrationToken
-    $NAS_BASE_URL = $configJson.nasBaseUrl
-} else {
-    Write-Host "  Server URL and Registration Token are required." -ForegroundColor White
-    Write-Host ""
-    $SERVER_URL = Read-Host "  Server URL (e.g., http://192.168.0.8:13001)"
-    $SERVER_URL = $SERVER_URL.TrimEnd("/")
-    # Ensure http:// prefix
-    if ($SERVER_URL -and $SERVER_URL -notmatch "^https?://") {
-        $SERVER_URL = "http://$SERVER_URL"
-    }
-    $REG_TOKEN = Read-Host "  Registration Token"
-    $NAS_BASE_URL = $null
 }
 
 if (-not $SERVER_URL -or -not $REG_TOKEN) {
@@ -148,7 +164,6 @@ if ($adbCheck) {
     Log "ADB found: $(adb version | Select-Object -First 1)"
 } else {
     Log "ADB not found. Installing..."
-    New-Item -ItemType Directory -Force -Path $INSTALL_DIR | Out-Null
 
     $adbInstalled = $false
     $adbZip = "$env:TEMP\platform-tools.zip"
@@ -157,7 +172,7 @@ if ($adbCheck) {
     if ($NAS_BASE_URL) {
         try {
             Invoke-WebRequest -Uri "$NAS_BASE_URL/tools/adb/platform-tools-windows.zip" -OutFile $adbZip -ErrorAction Stop
-            Expand-Archive -Path $adbZip -DestinationPath $INSTALL_DIR -Force
+            Expand-Archive -Path $adbZip -DestinationPath $SCRIPT_DIR -Force
             $adbInstalled = $true
         } catch {
             Warn "NAS download failed for ADB"
@@ -168,7 +183,7 @@ if ($adbCheck) {
     if (-not $adbInstalled) {
         Log "Downloading ADB from Google..."
         Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile $adbZip
-        Expand-Archive -Path $adbZip -DestinationPath $INSTALL_DIR -Force
+        Expand-Archive -Path $adbZip -DestinationPath $SCRIPT_DIR -Force
     }
 
     Remove-Item $adbZip -ErrorAction SilentlyContinue
@@ -183,11 +198,8 @@ if ($adbCheck) {
 }
 
 # ============================================================
-# Step 4: Copy agent package to install directory
+# Step 4: Stop existing agent (if running)
 # ============================================================
-Log "Installing agent files..."
-
-# Stop existing agent before overwriting
 $existingTask = Get-ScheduledTask -TaskName "TestFarmAgent" -ErrorAction SilentlyContinue
 if ($existingTask -and $existingTask.State -eq "Running") {
     Log "Stopping existing TestFarm agent..."
@@ -200,30 +212,11 @@ Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object {
     try { $_.MainModule.FileName -and $_.CommandLine -like "*TestFarm*" } catch { $false }
 } | Stop-Process -Force -ErrorAction SilentlyContinue
 
-# Stop ADB server (agent spawns adb processes that lock files)
+# Stop ADB server (clean restart)
 $adbCmd = Get-Command adb -ErrorAction SilentlyContinue
 if ($adbCmd) {
     cmd /c "adb kill-server 2>nul"
 }
-Start-Sleep -Seconds 2
-
-if (Test-Path $AGENT_DIR) {
-    try {
-        Remove-Item -Path $AGENT_DIR -Recurse -Force
-    } catch {
-        Warn "Could not fully remove $AGENT_DIR, retrying..."
-        Start-Sleep -Seconds 2
-        Remove-Item -Path $AGENT_DIR -Recurse -Force
-    }
-}
-New-Item -ItemType Directory -Force -Path $AGENT_DIR | Out-Null
-
-# Copy pre-built files from package
-Copy-Item -Path (Join-Path $SOURCE_DIR "dist") -Destination (Join-Path $AGENT_DIR "dist") -Recurse -Force
-Copy-Item -Path (Join-Path $SOURCE_DIR "shared") -Destination (Join-Path $AGENT_DIR "shared") -Recurse -Force
-Copy-Item -Path (Join-Path $SOURCE_DIR "package.json") -Destination (Join-Path $AGENT_DIR "package.json") -Force
-
-Log "Agent files copied to $AGENT_DIR"
 
 # ============================================================
 # Step 5: Install npm dependencies
@@ -280,24 +273,17 @@ try {
 
 $COMPUTER_ID = $response.data.computerId
 $AGENT_KEY = $response.data.agentKey
-$WS_URL = $response.data.serverWsUrl
 
-# Fix WS URL if server returned localhost
-if ($WS_URL -like "*localhost*") {
-    $WS_URL = ($SERVER_URL -replace "^http", "ws") + "/ws/agent"
-    Warn "Adjusted WS URL to: $WS_URL"
-}
+# Always derive WS URL from user-provided SERVER_URL (not from server response)
+$WS_URL = ($SERVER_URL -replace "^http", "ws") + "/ws/agent"
 
 Log "Registered! Computer ID: $COMPUTER_ID"
 
 # ============================================================
 # Step 7: Save agent config
 # ============================================================
-New-Item -ItemType Directory -Force -Path $CONFIG_DIR | Out-Null
-
 $config = @{
     serverUrl      = $SERVER_URL
-    serverWsUrl    = $WS_URL
     agentKey       = $AGENT_KEY
     computerId     = $COMPUTER_ID
     adbPath        = "adb"
@@ -305,7 +291,7 @@ $config = @{
     pollIntervalMs = 5000
 } | ConvertTo-Json -Depth 3
 
-[System.IO.File]::WriteAllText("$CONFIG_DIR\agent-config.json", $config)
+[System.IO.File]::WriteAllText((Join-Path $CONFIG_DIR "agent-config.json"), $config)
 Log "Config saved to $CONFIG_DIR\agent-config.json"
 
 # ============================================================

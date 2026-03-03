@@ -43,6 +43,9 @@ export interface Device {
   status: DeviceStatus;
   screenResolution?: string;
   batteryLevel?: number;
+  nickname?: string;
+  team?: string;
+  notes?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -54,6 +57,38 @@ export interface Session {
   startedAt: Date;
   endedAt?: Date;
   status: SessionStatus;
+  inputCount?: number;
+  actionSummary?: string;
+}
+
+export interface SessionWithUser extends Session {
+  userName?: string;
+  userEmail?: string;
+}
+
+export interface DeviceDetail extends Device {
+  computer?: Computer;
+  recentSessions: SessionWithUser[];
+}
+
+// --- Action Sequence ---
+
+export interface RecordedAction {
+  type: string;
+  timestamp: number; // ms from recording start
+  data: InputEvent;
+}
+
+export interface ActionSequence {
+  id: string;
+  name: string;
+  deviceSerial: string;
+  screenResolution?: string;
+  userId: string;
+  actions: RecordedAction[];
+  duration: number; // total ms
+  actionCount: number;
+  createdAt: Date;
 }
 
 // --- Agent WebSocket Protocol ---
@@ -163,6 +198,17 @@ export interface InputEvent {
   endY?: number;
   duration?: number;
   deltaY?: number;
+}
+
+// --- APK Install ---
+
+export type ApkInstallStatus = 'transferring' | 'installing' | 'success' | 'failed';
+
+export interface ApkInstallResultMessage {
+  serial: string;
+  requestId: string;
+  status: ApkInstallStatus;
+  message?: string;
 }
 
 // --- API DTOs ---

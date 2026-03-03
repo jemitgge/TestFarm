@@ -108,16 +108,19 @@ function DeviceCardSkeleton() {
 // Device Card
 // ---------------------------------------------------------------------------
 
-function DeviceCard({ device, onConnect }: {
-  device: { id: string; model?: string; serial: string; manufacturer?: string; osVersion?: string; status: DeviceStatus; screenResolution?: string; batteryLevel?: number };
+function DeviceCard({ device, onConnect, onDetail }: {
+  device: { id: string; model?: string; serial: string; manufacturer?: string; osVersion?: string; status: DeviceStatus; screenResolution?: string; batteryLevel?: number; nickname?: string };
   onConnect: (id: string) => void;
+  onDetail: (id: string) => void;
 }) {
   const cfg = statusConfig[device.status];
   const isConnectable = device.status === DeviceStatus.ONLINE;
   const isInUse = device.status === DeviceStatus.IN_USE;
 
   return (
-    <div className="group relative rounded-xl border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800/80 p-5 transition-all hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600">
+    <div
+      onClick={() => onDetail(device.id)}
+      className="group relative rounded-xl border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800/80 p-5 transition-all hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 cursor-pointer">
       {/* Status dot - top right */}
       <div className="absolute top-4 right-4">
         <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${cfg.bg} ${cfg.text}`}>
@@ -137,7 +140,7 @@ function DeviceCard({ device, onConnect }: {
         </div>
         <div className="min-w-0">
           <h3 className="font-semibold text-gray-900 dark:text-white truncate">
-            {device.model || device.serial}
+            {device.nickname || device.model || device.serial}
           </h3>
           <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
             {device.manufacturer}{device.manufacturer && ' · '}{device.serial}
@@ -166,7 +169,7 @@ function DeviceCard({ device, onConnect }: {
 
       {/* Connect button */}
       <button
-        onClick={() => onConnect(device.id)}
+        onClick={(e) => { e.stopPropagation(); onConnect(device.id); }}
         disabled={!isConnectable}
         className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all ${
           isConnectable
@@ -300,7 +303,7 @@ export default function DevicesPage() {
           Array.from({ length: 8 }).map((_, i) => <DeviceCardSkeleton key={i} />)
         ) : filteredDevices.length > 0 ? (
           filteredDevices.map((device) => (
-            <DeviceCard key={device.id} device={device} onConnect={handleConnect} />
+            <DeviceCard key={device.id} device={device} onConnect={handleConnect} onDetail={(id) => navigate(`/devices/${id}`)} />
           ))
         ) : (
           <div className="col-span-full flex flex-col items-center justify-center py-16 text-gray-400 dark:text-gray-500">

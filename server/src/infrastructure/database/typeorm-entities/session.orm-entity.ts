@@ -23,6 +23,12 @@ export class SessionOrmEntity {
   @Column({ length: 20, default: SessionStatus.ACTIVE })
   status: SessionStatus;
 
+  @Column({ name: 'input_count', type: 'int', default: 0 })
+  inputCount: number;
+
+  @Column({ name: 'action_summary', type: 'text', nullable: true })
+  actionSummary: string;
+
   @ManyToOne(() => UserOrmEntity)
   @JoinColumn({ name: 'user_id' })
   user: UserOrmEntity;

@@ -10,6 +10,8 @@ import { ListDevicesUseCase } from '../../application/usecases/device/list-devic
 import { SyncDevicesUseCase } from '../../application/usecases/device/sync-devices.usecase';
 import { ConnectDeviceUseCase } from '../../application/usecases/device/connect-device.usecase';
 import { DisconnectDeviceUseCase } from '../../application/usecases/device/disconnect-device.usecase';
+import { GetDeviceDetailUseCase } from '../../application/usecases/device/get-device-detail.usecase';
+import { UpdateDeviceMetadataUseCase } from '../../application/usecases/device/update-device-metadata.usecase';
 import { DeviceController } from '../../presentation/controllers/device.controller';
 
 @Module({
@@ -22,6 +24,8 @@ import { DeviceController } from '../../presentation/controllers/device.controll
     SyncDevicesUseCase,
     ConnectDeviceUseCase,
     DisconnectDeviceUseCase,
+    GetDeviceDetailUseCase,
+    UpdateDeviceMetadataUseCase,
   ],
   exports: [DEVICE_REPOSITORY, SESSION_REPOSITORY, SyncDevicesUseCase],
 })

@@ -95,7 +95,15 @@ for (const [dep, ver] of Object.entries(agentPkg.dependencies || {})) {
 fs.writeFileSync(path.join(OUT, 'package.json'), JSON.stringify(standalonePkg, null, 2));
 console.log('  -> Created standalone package.json');
 
-// 5. Copy installer scripts
+// 5. Create sample config file
+const sampleConfig = {
+  serverUrl: 'http://SERVER_IP:3001',
+  registrationToken: 'YOUR_REGISTRATION_TOKEN',
+};
+fs.writeFileSync(path.join(OUT, 'agent-config.json.example'), JSON.stringify(sampleConfig, null, 2));
+console.log('  -> Created agent-config.json.example');
+
+// 6. Copy installer scripts
 const installersDir = path.join(ROOT, 'installers');
 if (fs.existsSync(path.join(installersDir, 'install-windows.ps1'))) {
   fs.copyFileSync(

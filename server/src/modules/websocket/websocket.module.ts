@@ -4,9 +4,10 @@ import { ScrcpyProxyGateway } from '../../infrastructure/websocket/scrcpy-proxy.
 import { ComputerModule } from '../computer/computer.module';
 import { DeviceModule } from '../device/device.module';
 import { SessionModule } from '../session/session.module';
+import { ActionSequenceModule } from '../action-sequence/action-sequence.module';
 
 @Module({
-  imports: [ComputerModule, DeviceModule, SessionModule],
+  imports: [ComputerModule, DeviceModule, SessionModule, ActionSequenceModule],
   providers: [AgentGateway, ScrcpyProxyGateway],
   exports: [AgentGateway, ScrcpyProxyGateway],
 })

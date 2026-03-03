@@ -10,7 +10,7 @@ import {
 import { Inject, Logger, OnModuleInit, forwardRef } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { SkipThrottle } from '@nestjs/throttler';
-import { AgentHelloMessage, DevicesSyncMessage, ScrcpyReadyMessage } from '@testfarm/shared';
+import { AgentHelloMessage, DevicesSyncMessage, ScrcpyReadyMessage, ApkInstallResultMessage } from '@testfarm/shared';
 import { COMPUTER_REPOSITORY, IComputerRepository } from '../../domain/repositories/computer.repository';
 import { DEVICE_REPOSITORY, IDeviceRepository } from '../../domain/repositories/device.repository';
 import { SESSION_REPOSITORY, ISessionRepository } from '../../domain/repositories/session.repository';
@@ -18,7 +18,7 @@ import { SyncDevicesUseCase } from '../../application/usecases/device/sync-devic
 import { ScrcpyProxyGateway } from './scrcpy-proxy.gateway';
 
 @SkipThrottle()
-@WebSocketGateway({ namespace: '/ws/agent', cors: { origin: '*' }, maxHttpBufferSize: 10e6 })
+@WebSocketGateway({ namespace: '/ws/agent', cors: { origin: '*' }, maxHttpBufferSize: 200e6 })
 export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit {
   @WebSocketServer()
   server: Server;
@@ -61,6 +61,24 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         }
       } catch (err) {
         this.logger.error(`Error forwarding frame for ${header?.serial}: ${err}`);
+      }
+    });
+
+    // Playback progress relay: agent → client
+    client.on('PLAYBACK_PROGRESS', (data: { serial: string; currentIndex: number; total: number }) => {
+      this.scrcpyProxy.forwardPlaybackProgress(data.serial, data.currentIndex, data.total);
+    });
+
+    client.on('PLAYBACK_DONE', (data: { serial: string }) => {
+      this.scrcpyProxy.forwardPlaybackDone(data.serial);
+    });
+
+    // APK install result relay: agent → client
+    client.on('APK_INSTALL_RESULT', (data: ApkInstallResultMessage) => {
+      try {
+        this.scrcpyProxy.forwardApkInstallResult(data);
+      } catch (err) {
+        this.logger.error(`Error forwarding APK install result: ${err}`);
       }
     });
   }
@@ -170,6 +188,18 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (!socket?.connected) return false;
     socket.emit(event, data);
     return true;
+  }
+
+  /** Send command with binary payload to agent by computerId */
+  sendToComputerWithBinary(computerId: string, event: string, data: Record<string, unknown>, binary: Buffer): boolean {
+    const socket = this.computerSockets.get(computerId);
+    if (socket?.connected) {
+      socket.emit(event, data, binary);
+      this.logger.log(`Sent ${event} + binary (${(binary.length / 1024 / 1024).toFixed(1)}MB) to computer ${computerId}`);
+      return true;
+    }
+    this.logger.warn(`Cannot send ${event} to computer ${computerId}: socket not found or disconnected`);
+    return false;
   }
 
   getConnectedAgentKeys(): string[] {

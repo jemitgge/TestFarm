@@ -3,12 +3,14 @@ import { AdbService } from './services/adb.service';
 import { ServerConnection } from './services/server-connection';
 import { DeviceMonitor } from './services/device-monitor';
 import { ScrcpyService, Codec } from './services/scrcpy.service';
-import type { InputEvent } from '@testfarm/shared';
+import { PlaybackService } from './services/playback.service';
+import { ApkInstallService } from './services/apk-install.service';
+import type { InputEvent, RecordedAction } from '@testfarm/shared';
 
 async function main() {
   console.log('TestFarm Agent starting...');
 
-  const config = loadConfig();
+  const config = await loadConfig();
   console.log(`Server: ${config.serverUrl}`);
   console.log(`Computer ID: ${config.computerId}`);
 
@@ -79,6 +81,37 @@ async function main() {
   // Handle input events from server → device
   serverConnection.on('SCRCPY_INPUT', (data: { serial: string; input: InputEvent }) => {
     scrcpyService.handleInput(data.serial, data.input);
+  });
+
+  // ---- Action Playback ----
+  const playbackService = new PlaybackService(scrcpyService);
+
+  playbackService.setProgressHandler((serial, currentIndex, total) => {
+    serverConnection.emit('PLAYBACK_PROGRESS', { serial, currentIndex, total });
+  });
+
+  playbackService.setDoneHandler((serial) => {
+    serverConnection.emit('PLAYBACK_DONE', { serial });
+  });
+
+  serverConnection.on('PLAYBACK_ACTIONS', (data: { serial: string; actions: RecordedAction[] }) => {
+    playbackService.startPlayback(data.serial, data.actions);
+  });
+
+  serverConnection.on('STOP_PLAYBACK', (data: { serial: string }) => {
+    playbackService.stopPlayback(data.serial);
+  });
+
+  // ---- APK Install ----
+  const apkInstallService = new ApkInstallService(config.adbPath);
+
+  apkInstallService.setStatusHandler((serial, requestId, status, message) => {
+    serverConnection.emit('APK_INSTALL_RESULT', { serial, requestId, status, message });
+  });
+
+  serverConnection.on('INSTALL_APK', (data: { serial: string; fileName: string; requestId: string }, fileData: Buffer) => {
+    console.log(`[apk] Received APK: ${data.fileName} (${(fileData.length / 1024 / 1024).toFixed(1)}MB) for ${data.serial}`);
+    apkInstallService.install(data.serial, data.requestId, data.fileName, fileData);
   });
 
   // Start monitoring devices

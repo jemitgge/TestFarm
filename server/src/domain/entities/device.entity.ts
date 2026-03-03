@@ -10,6 +10,9 @@ export class Device {
   status: DeviceStatus;
   screenResolution?: string;
   batteryLevel?: number;
+  nickname?: string;
+  team?: string;
+  notes?: string;
   readonly createdAt: Date;
   updatedAt: Date;
 
@@ -23,6 +26,9 @@ export class Device {
     status?: DeviceStatus;
     screenResolution?: string;
     batteryLevel?: number;
+    nickname?: string;
+    team?: string;
+    notes?: string;
     createdAt?: Date;
     updatedAt?: Date;
   }) {
@@ -35,8 +41,18 @@ export class Device {
     this.status = props.status ?? DeviceStatus.OFFLINE;
     this.screenResolution = props.screenResolution;
     this.batteryLevel = props.batteryLevel;
+    this.nickname = props.nickname;
+    this.team = props.team;
+    this.notes = props.notes;
     this.createdAt = props.createdAt ?? new Date();
     this.updatedAt = props.updatedAt ?? new Date();
+  }
+
+  updateMetadata(data: { nickname?: string; team?: string; notes?: string }): void {
+    if (data.nickname !== undefined) this.nickname = data.nickname;
+    if (data.team !== undefined) this.team = data.team;
+    if (data.notes !== undefined) this.notes = data.notes;
+    this.updatedAt = new Date();
   }
 
   markOnline(): void {

@@ -3,7 +3,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { USER_REPOSITORY, IUserRepository } from '../../domain/repositories/user.repository';
 import { User } from '../../domain/entities/user.entity';
@@ -50,7 +50,7 @@ export class AuthController {
   @Get('dev-login')
   @SkipThrottle()
   @ApiOperation({ summary: '[DEV] Auto-login as admin' })
-  async devLogin(@Res() res: Response) {
+  async devLogin(@Req() req: Request, @Res() res: Response) {
     if (this.configService.get('NODE_ENV') !== 'development') {
       throw new ForbiddenException('Dev login is only available in development');
     }
@@ -72,8 +72,8 @@ export class AuthController {
 
     const payload = { sub: user.id, email: user.email, role: user.role };
     const token = this.jwtService.sign(payload);
-    const clientUrl = this.configService.get('CLIENT_URL', 'http://localhost:3002');
-    res.redirect(`${clientUrl}/auth/callback?token=${token}`);
+    const redirectUrl = this.getClientUrl(req);
+    res.redirect(`${redirectUrl}/auth/callback?token=${token}`);
   }
 
   @Get('me')
@@ -87,7 +87,19 @@ export class AuthController {
     const user = req.user;
     const payload = { sub: user.id, email: user.email, role: user.role };
     const token = this.jwtService.sign(payload);
-    const clientUrl = this.configService.get('CLIENT_URL', 'http://localhost:3002');
-    res.redirect(`${clientUrl}/auth/callback?token=${token}`);
+    const redirectUrl = this.getClientUrl(req);
+    res.redirect(`${redirectUrl}/auth/callback?token=${token}`);
+  }
+
+  /** Derive client origin from Referer/Origin header, fallback to CLIENT_URL config */
+  private getClientUrl(req: Request): string {
+    const referer = req.get('referer') || req.get('origin');
+    if (referer) {
+      try {
+        const url = new URL(referer);
+        return url.origin;
+      } catch { /* ignore */ }
+    }
+    return this.configService.get('CLIENT_URL', 'http://localhost:3002');
   }
 }

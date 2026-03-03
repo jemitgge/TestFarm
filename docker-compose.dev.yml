@@ -1,0 +1,83 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: testfarm-postgres
+    environment:
+      POSTGRES_DB: testfarm
+      POSTGRES_USER: testfarm
+      POSTGRES_PASSWORD: testfarm_dev
+    ports:
+      - "5431:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testfarm -d testfarm"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  testfarm-dev:
+    image: ubuntu:24.04
+    container_name: testfarm-dev
+    stdin_open: true
+    tty: true
+    volumes:
+      - .:/app
+      - app-node-modules:/app/node_modules
+    working_dir: /app
+    command: >
+      bash -c "
+        set -e;
+        echo '=== TestFarm Dev Container ===';
+        if ! command -v node &> /dev/null; then
+          echo 'Installing Node.js 20...';
+          export DEBIAN_FRONTEND=noninteractive;
+          ln -sf /usr/share/zoneinfo/Asia/Seoul /etc/localtime;
+          echo 'Asia/Seoul' > /etc/timezone;
+          apt-get update && apt-get install -y curl ca-certificates;
+          curl -fsSL https://deb.nodesource.com/setup_20.x | bash -;
+          apt-get install -y nodejs;
+          apt-get clean && rm -rf /var/lib/apt/lists/*;
+          echo \"Node.js $$(node --version) installed\";
+        fi;
+        if [ ! -d node_modules/@nestjs ]; then
+          echo 'Installing dependencies...';
+          npm install;
+        fi;
+        echo 'Building shared...';
+        npm run build:shared;
+        echo 'Starting dev servers...';
+        npm run dev:server & npm run dev:client & wait
+      "
+    ports:
+      - "14000:3000"
+      - "14001:3001"
+      - "14002:3002"
+      - "14003:3003"
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+      TZ: Asia/Seoul
+      PORT: "3001"
+      NODE_ENV: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USERNAME: testfarm
+      DB_PASSWORD: testfarm_dev
+      DB_DATABASE: testfarm
+      DB_SYNC: "true"
+      DB_LOGGING: "false"
+      JWT_SECRET: testfarm-jwt-secret-change-in-production
+      JWT_EXPIRES_IN: 7d
+      REGISTRATION_TOKEN: tf_reg_dev_token_change_in_production
+      CLIENT_URL: "*"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  app-node-modules:

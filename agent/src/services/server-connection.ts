@@ -93,6 +93,12 @@ export class ServerConnection {
     this.socket?.on(event, handler);
   }
 
+  /** Emit an event to the server */
+  emit(event: string, data: unknown): void {
+    if (!this.socket?.connected) return;
+    this.socket.emit(event, data);
+  }
+
   disconnect(): void {
     this.socket?.disconnect();
     this.socket = null;

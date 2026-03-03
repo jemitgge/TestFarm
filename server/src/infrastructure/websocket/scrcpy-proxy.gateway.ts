@@ -8,10 +8,13 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Logger, Inject, forwardRef } from '@nestjs/common';
+import { v4 as uuidv4 } from 'uuid';
 import { Server, Socket } from 'socket.io';
 import { SkipThrottle } from '@nestjs/throttler';
 import { DEVICE_REPOSITORY, IDeviceRepository } from '../../domain/repositories/device.repository';
 import { SESSION_REPOSITORY, ISessionRepository } from '../../domain/repositories/session.repository';
+import { ACTION_SEQUENCE_REPOSITORY, IActionSequenceRepository } from '../../domain/repositories/action-sequence.repository';
+import { ApkInstallResultMessage } from '@testfarm/shared';
 import { AgentGateway } from './agent.gateway';
 
 interface ScrcpySession {
@@ -20,10 +23,11 @@ interface ScrcpySession {
   deviceSerial: string;
   agentWsPort: number;
   sessionId: string;
+  inputCounts: Record<string, number>;
 }
 
 @SkipThrottle()
-@WebSocketGateway({ namespace: '/ws/scrcpy', cors: { origin: '*' }, maxHttpBufferSize: 10e6 })
+@WebSocketGateway({ namespace: '/ws/scrcpy', cors: { origin: '*' }, maxHttpBufferSize: 200e6 })
 export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
@@ -39,6 +43,8 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
     private readonly deviceRepository: IDeviceRepository,
     @Inject(SESSION_REPOSITORY)
     private readonly sessionRepository: ISessionRepository,
+    @Inject(ACTION_SEQUENCE_REPOSITORY)
+    private readonly actionSequenceRepository: IActionSequenceRepository,
     @Inject(forwardRef(() => AgentGateway))
     private readonly agentGateway: AgentGateway,
   ) {}
@@ -46,6 +52,31 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   handleConnection(client: Socket) {
     this.clientSockets.set(client.id, client);
     this.logger.log(`Scrcpy client connected: ${client.id}`);
+
+    // APK install: client sends binary APK via Socket.IO
+    client.on('apk:install', (meta: { fileName: string }, fileData: Buffer) => {
+      const session = this.activeSessions.get(client.id);
+      if (!session) {
+        client.emit('apk:install:status', { status: 'failed', message: 'No active session' });
+        return;
+      }
+
+      const requestId = uuidv4();
+      this.logger.log(`APK install request: ${meta.fileName} (${(fileData.length / 1024 / 1024).toFixed(1)}MB) → ${session.deviceSerial}`);
+
+      client.emit('apk:install:status', { requestId, status: 'transferring' });
+
+      const sent = this.agentGateway.sendToComputerWithBinary(
+        session.computerId,
+        'INSTALL_APK',
+        { serial: session.deviceSerial, fileName: meta.fileName, requestId },
+        fileData,
+      );
+
+      if (!sent) {
+        client.emit('apk:install:status', { requestId, status: 'failed', message: 'Agent not connected' });
+      }
+    });
   }
 
   async handleDisconnect(client: Socket) {
@@ -58,9 +89,12 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
           serial: session.deviceSerial,
         });
 
-        // End the session in DB
+        // End the session in DB with input activity summary
         const dbSession = await this.sessionRepository.findById(session.sessionId);
         if (dbSession?.isActive()) {
+          const totalInputs = Object.values(session.inputCounts).reduce((a, b) => a + b, 0);
+          dbSession.inputCount = totalInputs;
+          dbSession.actionSummary = totalInputs > 0 ? JSON.stringify(session.inputCounts) : undefined;
           dbSession.end();
           await this.sessionRepository.update(dbSession);
         }
@@ -114,6 +148,7 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
       deviceSerial: device.serial,
       agentWsPort: 0,
       sessionId: data.sessionId,
+      inputCounts: {},
     });
 
     client.emit('scrcpy:connecting', {
@@ -129,6 +164,10 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
   ) {
     const session = this.activeSessions.get(client.id);
     if (!session) return;
+
+    // Track input counts by type
+    const inputType = (data.type as string) || 'unknown';
+    session.inputCounts[inputType] = (session.inputCounts[inputType] || 0) + 1;
 
     // Forward input events to the specific agent
     this.agentGateway.sendToComputer(session.computerId, 'SCRCPY_INPUT', {
@@ -177,6 +216,86 @@ export class ScrcpyProxyGateway implements OnGatewayConnection, OnGatewayDisconn
         const clientSocket = this.clientSockets.get(session.clientSocketId);
         if (clientSocket?.connected) {
           clientSocket.emit('scrcpy:frame', { codec, frameType }, frameData);
+        }
+      }
+    }
+  }
+
+  // ---- Action Playback ----
+
+  @SubscribeMessage('scrcpy:playback:start')
+  async handlePlaybackStart(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { actionSequenceId: string },
+  ) {
+    const session = this.activeSessions.get(client.id);
+    if (!session) {
+      client.emit('scrcpy:playback:error', { message: 'No active session' });
+      return;
+    }
+
+    const seq = await this.actionSequenceRepository.findById(data.actionSequenceId);
+    if (!seq) {
+      client.emit('scrcpy:playback:error', { message: 'Action sequence not found' });
+      return;
+    }
+
+    this.logger.log(`Starting playback of ${seq.actionCount} actions on ${session.deviceSerial}`);
+    this.agentGateway.sendToComputer(session.computerId, 'PLAYBACK_ACTIONS', {
+      serial: session.deviceSerial,
+      actions: seq.actions,
+    });
+
+    client.emit('scrcpy:playback:started', { actionCount: seq.actionCount, duration: seq.duration });
+  }
+
+  @SubscribeMessage('scrcpy:playback:stop')
+  handlePlaybackStop(@ConnectedSocket() client: Socket) {
+    const session = this.activeSessions.get(client.id);
+    if (!session) return;
+
+    this.agentGateway.sendToComputer(session.computerId, 'STOP_PLAYBACK', {
+      serial: session.deviceSerial,
+    });
+
+    client.emit('scrcpy:playback:stopped');
+  }
+
+  /** Forward playback progress from agent to client */
+  forwardPlaybackProgress(serial: string, currentIndex: number, total: number) {
+    for (const [, session] of this.activeSessions) {
+      if (session.deviceSerial === serial) {
+        const clientSocket = this.clientSockets.get(session.clientSocketId);
+        if (clientSocket?.connected) {
+          clientSocket.emit('scrcpy:playback:progress', { currentIndex, total });
+        }
+      }
+    }
+  }
+
+  /** Forward playback done from agent to client */
+  forwardPlaybackDone(serial: string) {
+    for (const [, session] of this.activeSessions) {
+      if (session.deviceSerial === serial) {
+        const clientSocket = this.clientSockets.get(session.clientSocketId);
+        if (clientSocket?.connected) {
+          clientSocket.emit('scrcpy:playback:done');
+        }
+      }
+    }
+  }
+
+  /** Forward APK install result from agent to client */
+  forwardApkInstallResult(data: ApkInstallResultMessage) {
+    for (const [, session] of this.activeSessions) {
+      if (session.deviceSerial === data.serial) {
+        const clientSocket = this.clientSockets.get(session.clientSocketId);
+        if (clientSocket?.connected) {
+          clientSocket.emit('apk:install:status', {
+            requestId: data.requestId,
+            status: data.status,
+            message: data.message,
+          });
         }
       }
     }
